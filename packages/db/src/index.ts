@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqli
 import type {
   Coverage,
   Evidence,
+  PackageFacts,
   Phase,
   ScanReport,
   ScanStatus,
@@ -16,7 +17,7 @@ import type {
 import { migrations } from './migrations.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
-/** Dependencies can change, so a result with nothing suspicious is only reused for a week. */
+/** Dependencies can change, so a result with nothing unusual is only reused for a week. */
 export const REUSE_FOR_MS = 7 * DAY;
 
 export type SpriteStatus = 'unprepared' | 'free' | 'busy' | 'broken';
@@ -68,7 +69,7 @@ export type FinishedScan = {
   installVerdict: Verdict;
   usageVerdict: Verdict;
   verdict: Verdict;
-  score: number;
+  tags: string[];
   summary: string;
   explanation: string | null;
   coverage: Coverage | null;
@@ -81,6 +82,9 @@ export type Page<T> = { items: T[]; total: number; page: number; pageSize: numbe
 export type VisitorScan = ScanSummary & { requestedAt: number };
 
 type Row = Record<string, SQLOutputValue>;
+
+/** Finished results from before there were tags are not shown any more. */
+const SHOWN = `(status <> 'done' OR tags IS NOT NULL)`;
 
 export class Store {
   readonly #db: DatabaseSync;
@@ -228,9 +232,9 @@ export class Store {
       this.#run('DELETE FROM events WHERE scan_id = ? AND phase = ?', [scanId, phase]);
       for (const e of items) {
         this.#run(
-          `INSERT INTO events (scan_id, step_id, phase, type, target, process, blocked, points, note)
+          `INSERT INTO events (scan_id, step_id, phase, type, target, process, blocked, tag, note)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [scanId, e.stepId, phase, e.type, e.target, e.process, e.blocked ? 1 : 0, e.points, e.note],
+          [scanId, e.stepId, phase, e.type, e.target, e.process, e.blocked ? 1 : 0, e.tag, e.note],
         );
       }
     });
@@ -238,14 +242,14 @@ export class Store {
 
   finishScan(id: string, result: FinishedScan, now = Date.now()): void {
     this.#run(
-      `UPDATE scans SET status = 'done', stage = 'finished', install_verdict = ?, usage_verdict = ?, verdict = ?, score = ?,
+      `UPDATE scans SET status = 'done', stage = 'finished', install_verdict = ?, usage_verdict = ?, verdict = ?, tags = ?,
          summary = ?, explanation = ?, coverage = ?, not_tested = ?, error = NULL, finished_at = ?
        WHERE id = ? AND status = 'running'`,
       [
         result.installVerdict,
         result.usageVerdict,
         result.verdict,
-        result.score,
+        JSON.stringify(result.tags),
         result.summary,
         result.explanation,
         result.coverage ? JSON.stringify(result.coverage) : null,
@@ -260,7 +264,7 @@ export class Store {
   failScan(id: string, error: string, now = Date.now()): void {
     this.#run(
       `UPDATE scans SET status = 'failed', stage = 'finished', verdict = NULL, install_verdict = NULL, usage_verdict = NULL,
-         score = NULL, error = ?, finished_at = ?
+         tags = NULL, error = ?, finished_at = ?
        WHERE id = ? AND status IN ('queued', 'running')`,
       [error, now, id],
     );
@@ -304,7 +308,7 @@ export class Store {
 
   /** Everything a public report shows. It never includes who asked for the scan. */
   report(id: string): ScanReport | null {
-    const row = this.#get('SELECT * FROM scans WHERE id = ?', [id]);
+    const row = this.#get(`SELECT * FROM scans WHERE id = ? AND ${SHOWN}`, [id]);
     if (!row) return null;
     const ahead =
       row.status === 'queued'
@@ -318,7 +322,6 @@ export class Store {
       ...toSummary(row),
       stage: text(row.stage) as Stage,
       queuePosition: ahead,
-      score: maybeNumber(row.score),
       explanation: maybeText(row.explanation),
       error: maybeText(row.error),
       coverage: row.coverage ? (JSON.parse(text(row.coverage)) as Coverage) : null,
@@ -328,16 +331,15 @@ export class Store {
       installScripts: JSON.parse(text(row.install_scripts)) as string[],
       startedAt: maybeNumber(row.started_at),
       steps: this.#all('SELECT * FROM steps WHERE scan_id = ? ORDER BY id', [id]).map(toStep),
-      evidence: this.#all('SELECT * FROM events WHERE scan_id = ? ORDER BY points DESC, id', [id]).map(
-        toEvidence,
-      ),
+      evidence: this.#all('SELECT * FROM events WHERE scan_id = ? ORDER BY id', [id]).map(toEvidence),
     };
   }
 
   /** The newest finished scan of one version. */
   latest(name: string, version: string): ScanSummary | null {
     const row = this.#get(
-      `SELECT * FROM scans WHERE package = ? AND version = ? AND status = 'done' ORDER BY finished_at DESC LIMIT 1`,
+      `SELECT * FROM scans WHERE package = ? AND version = ? AND status = 'done' AND ${SHOWN}
+       ORDER BY finished_at DESC LIMIT 1`,
       [name, version],
     );
     return row ? toSummary(row) : null;
@@ -346,7 +348,7 @@ export class Store {
   /** The newest finished scan of any version. */
   latestOf(name: string): ScanSummary | null {
     const row = this.#get(
-      `SELECT * FROM scans WHERE package = ? AND status = 'done' ORDER BY finished_at DESC LIMIT 1`,
+      `SELECT * FROM scans WHERE package = ? AND status = 'done' AND ${SHOWN} ORDER BY finished_at DESC LIMIT 1`,
       [name],
     );
     return row ? toSummary(row) : null;
@@ -366,7 +368,7 @@ export class Store {
     }
     const from = `FROM (
         SELECT *, row_number() OVER (PARTITION BY package, version ORDER BY finished_at DESC) AS newest
-        FROM scans WHERE status = 'done'
+        FROM scans WHERE status = 'done' AND ${SHOWN}
       ) WHERE ${where.join(' AND ')}`;
     const rows = this.#all(`SELECT * ${from} ORDER BY finished_at DESC LIMIT ? OFFSET ?`, [
       ...values,
@@ -381,7 +383,7 @@ export class Store {
   scansFor(visitor: string, most = 100): VisitorScan[] {
     return this.#all(
       `SELECT scans.*, visitor_scans.requested_at FROM visitor_scans JOIN scans ON scans.id = visitor_scans.scan_id
-       WHERE visitor = ? ORDER BY visitor_scans.requested_at DESC LIMIT ?`,
+       WHERE visitor = ? AND ${SHOWN} ORDER BY visitor_scans.requested_at DESC LIMIT ?`,
       [visitor, most],
     ).map((row) => ({ ...toSummary(row), requestedAt: number(row.requested_at) }));
   }
@@ -389,6 +391,35 @@ export class Store {
   /** New scans this visitor started in the last 24 hours. */
   startedToday(visitor: string, now = Date.now()): number {
     return this.#started('visitor', visitor, now).length;
+  }
+
+  // --- What npm knows ------------------------------------------------------
+
+  /** True when somebody asked for a test of this package before. */
+  knows(name: string): boolean {
+    return this.#get('SELECT 1 FROM scans WHERE package = ? LIMIT 1', [name]) !== undefined;
+  }
+
+  facts(name: string): (PackageFacts & { checkedAt: number }) | null {
+    const row = this.#get('SELECT * FROM packages WHERE name = ?', [name]);
+    if (!row) return null;
+    return {
+      weeklyDownloads: maybeNumber(row.weekly_downloads),
+      firstPublishedAt: maybeNumber(row.first_published_at),
+      checkedAt: number(row.checked_at),
+    };
+  }
+
+  /** Saves what was found out. Something that is not known now does not erase what was known before. */
+  saveFacts(name: string, facts: PackageFacts, checkedAt = 0): void {
+    this.#run(
+      `INSERT INTO packages (name, first_published_at, weekly_downloads, checked_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET
+         first_published_at = coalesce(excluded.first_published_at, first_published_at),
+         weekly_downloads = coalesce(excluded.weekly_downloads, weekly_downloads),
+         checked_at = max(excluded.checked_at, checked_at)`,
+      [name, facts.firstPublishedAt, facts.weeklyDownloads, checkedAt],
+    );
   }
 
   // --- Test Sprites -------------------------------------------------------
@@ -527,6 +558,7 @@ function toSummary(row: Row): ScanSummary {
     verdict: maybeText(row.verdict) as Verdict | null,
     installVerdict: maybeText(row.install_verdict) as Verdict | null,
     usageVerdict: maybeText(row.usage_verdict) as Verdict | null,
+    tags: row.tags ? (JSON.parse(text(row.tags)) as string[]) : [],
     summary: maybeText(row.summary),
     demo: row.demo === 1,
     createdAt: number(row.created_at),
@@ -556,7 +588,7 @@ function toEvidence(row: Row): Evidence {
     target: text(row.target),
     process: text(row.process),
     blocked: row.blocked === 1,
-    points: number(row.points),
+    tag: maybeText(row.tag),
     note: text(row.note),
   };
 }

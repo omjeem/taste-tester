@@ -39,12 +39,14 @@ const result = (verdict: Verdict): FinishedScan => ({
   installVerdict: verdict,
   usageVerdict: verdict,
   verdict,
-  score: 0,
+  tags: ['Runs a script on install'],
   summary: 'x',
   explanation: null,
   coverage: null,
   notTested: [],
 });
+
+const FIRST = { page: 1, pageSize: 10 };
 
 function setup(rulesVersion = 1): Store {
   const store = new Store(':memory:', rulesVersion);
@@ -73,7 +75,7 @@ test('two requests for the same version share one scan', () => {
   assert.equal(store.requestScan(ask({ fresh: true }), NOW).kind, 'joined', 'a fresh request joins too');
 });
 
-test('a result with nothing suspicious is reused for a week, then tested again', () => {
+test('a result with nothing unusual is reused for a week, then tested again', () => {
   const store = setup();
   finished(store, 'green');
   assert.equal(store.requestScan(ask(), NOW + REUSE_FOR_MS - 1).kind, 'saved');
@@ -207,7 +209,7 @@ test('public reports never show who asked', () => {
   assert.deepEqual(store.scansFor('someone-else'), []);
 });
 
-test('an older database keeps its results and forgets the accounts', () => {
+test('an older database forgets the accounts, and shows no results without tags', () => {
   const dir = mkdtempSync(join(tmpdir(), 'taste-db-'));
   try {
     const path = join(dir, 'taste.db');
@@ -216,16 +218,28 @@ test('an older database keeps its results and forgets the accounts', () => {
       INSERT INTO users VALUES ('u1', 'w1', 'person@example.com', 1, 'P', 1);
       INSERT INTO scans (id, package, version, rules_version, status, trigger, verdict, created_at, finished_at)
         VALUES ('s1', 'ms', '2.1.3', 1, 'done', 'user', 'red', ${NOW}, ${NOW});
-      INSERT INTO steps (scan_id, phase, tool, reason, duration_ms) VALUES ('s1', 'install', 'install', 'r', 1);
+      INSERT INTO scans (id, package, version, rules_version, status, trigger, error, created_at, finished_at)
+        VALUES ('s2', 'ms', '2.1.3', 1, 'failed', 'user', 'too slow', ${NOW}, ${NOW});
+      INSERT INTO steps (scan_id, phase, tool, reason, duration_ms) VALUES ('s2', 'install', 'install', 'r', 1);
       INSERT INTO user_scans VALUES ('u1', 's1', ${NOW}, 1);
       INSERT INTO sprites (name, status, clean_checkpoint_id, updated_at) VALUES ('taste-test-1', 'free', 'c1', 1);`);
     old.close();
     const store = new Store(path, 1);
-    assert.equal(store.report(store.latest('ms', '2.1.3')?.id ?? '')?.steps.length, 1);
+    // Its old words would now say something else, so it waits until somebody tests that version again.
+    assert.deepEqual(
+      [store.latest('ms', '2.1.3'), store.latestOf('ms'), store.report('s1'), store.packages(FIRST).total],
+      [null, null, null, 0],
+    );
+    assert.equal(store.report('s2')?.steps.length, 1, 'a failed test has no such words');
     assert.equal(store.sprite('taste-test-1')?.cleanCheckpointId, 'c1');
     assert.equal(store.requestScan(ask({ fresh: true, by: by('v1', null) }), NOW).kind, 'created');
     store.close();
     const reader = new DatabaseSync(path);
+    assert.equal(
+      reader.prepare("SELECT count(*) AS n FROM scans WHERE id = 's1'").get()?.n,
+      1,
+      'still there',
+    );
     assert.doesNotMatch(JSON.stringify(reader.prepare('SELECT sql FROM sqlite_master').all()), /user|email/);
     reader.close();
   } finally {
@@ -272,7 +286,7 @@ test('a retry starts from nothing', () => {
     target: '/x',
     process: 'node',
     blocked: false,
-    points: 20,
+    tag: 'Opens SSH keys',
     note: 'n',
   } as const;
   store.setEvidence(id, 'install', [evidence, evidence]);
@@ -330,4 +344,27 @@ test('keeps its data across a restart', () => {
   assert.equal(second.healthy(), true);
   second.close();
   rmSync(dir, { recursive: true });
+});
+
+test('remembers what npm knows, and keeps it when npm does not answer', () => {
+  const store = setup();
+  assert.equal(store.facts('ms'), null);
+  assert.equal(store.knows('ms'), false);
+  store.requestScan(ask(), NOW);
+  assert.equal(store.knows('ms'), true);
+  store.saveFacts('ms', { weeklyDownloads: null, firstPublishedAt: 5 });
+  assert.deepEqual(store.facts('ms'), { weeklyDownloads: null, firstPublishedAt: 5, checkedAt: 0 });
+  store.saveFacts('ms', { weeklyDownloads: 12, firstPublishedAt: null }, NOW);
+  store.saveFacts('ms', { weeklyDownloads: null, firstPublishedAt: null });
+  assert.deepEqual(store.facts('ms'), { weeklyDownloads: 12, firstPublishedAt: 5, checkedAt: NOW });
+});
+
+test('tags come back in the same order', () => {
+  const store = setup();
+  store.requestScan(ask(), NOW);
+  const id = store.claimNext(NOW)?.scan.id ?? '';
+  assert.deepEqual(store.report(id)?.tags, [], 'none while it runs');
+  store.finishScan(id, { ...result('yellow'), tags: ['Opens SSH keys', 'Contacts a.io'] }, NOW);
+  assert.deepEqual(store.latest('ms', '2.1.3')?.tags, ['Opens SSH keys', 'Contacts a.io']);
+  assert.deepEqual(store.report(id)?.tags, ['Opens SSH keys', 'Contacts a.io']);
 });

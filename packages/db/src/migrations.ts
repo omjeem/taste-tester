@@ -112,4 +112,21 @@ export const migrations: string[] = [
   ) STRICT;
   CREATE INDEX visitor_scans_by_time ON visitor_scans (requested_at) WHERE started = 1;
   `,
+  `
+  -- A result says what a package does in tags, instead of counting points. Older results have no tags. They are kept,
+  -- but not shown any more until somebody tests that version again.
+  ALTER TABLE scans DROP COLUMN score;
+  ALTER TABLE scans ADD COLUMN tags TEXT;
+  ALTER TABLE events DROP COLUMN points;
+  ALTER TABLE events ADD COLUMN tag TEXT;
+
+  -- What npm knows about a package, so it does not have to be asked every time.
+  CREATE TABLE packages (
+    name TEXT PRIMARY KEY,
+    first_published_at INTEGER,
+    weekly_downloads INTEGER,
+    -- When npm was last asked for the downloads.
+    checked_at INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  `,
 ];

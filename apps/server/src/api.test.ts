@@ -24,6 +24,7 @@ async function setup(options: { env?: Record<string, string>; log?: string[] } =
   });
   const store = new Store(':memory:', 1);
   store.setCleanCheckpoint('taste-test-1', 'clean-1');
+  const asked: string[] = [];
   const registry: Registry = {
     find: async ({ name, wanted }): Promise<PackageInfo> => {
       if (name === 'missing')
@@ -35,10 +36,15 @@ async function setup(options: { env?: Record<string, string>; log?: string[] } =
         description: 'd',
         readme: null,
         publishedAt: null,
+        firstPublishedAt: name === 'a' ? 1000 : null,
         installScripts: [],
         commands: [],
         demo: false,
       };
+    },
+    downloads: async (name) => {
+      asked.push(name);
+      return 1234;
     },
   };
   let woken = 0;
@@ -72,7 +78,7 @@ async function setup(options: { env?: Record<string, string>; log?: string[] } =
     };
     return { get, start, forget, cookie: () => jar.taste_visitor };
   };
-  return { app, store, live, visitor, woken: () => woken };
+  return { app, store, live, visitor, asked, woken: () => woken };
 }
 
 const saved = (store: Store, name: string, verdict: Verdict, over: Partial<ScanRequest> = {}): string => {
@@ -92,7 +98,7 @@ const saved = (store: Store, name: string, verdict: Verdict, over: Partial<ScanR
     installVerdict: verdict,
     usageVerdict: verdict,
     verdict,
-    score: 0,
+    tags: [],
     summary: 's',
     explanation: null,
     coverage: null,
@@ -318,4 +324,19 @@ test('errors never repeat internal details, and pages carry protective headers',
   });
   for (const gone of ['/api/admin', '/api/me', '/auth/login'])
     assert.equal((await app.inject({ url: gone })).statusCode, 404, `${gone} is gone`);
+});
+
+test('says how much a package is used, but only for packages that were tested here', async () => {
+  const { visitor, asked } = await setup();
+  const { get, start } = visitor();
+  assert.equal((await get('/api/about?package=a')).statusCode, 404);
+  assert.deepEqual(asked, [], 'npm is not asked for just any name');
+  await start('a');
+  const facts = { weeklyDownloads: 1234, firstPublishedAt: 1000 };
+  const all = await Promise.all([get('/api/about?package=a'), get('/api/about?package=a')]);
+  assert.deepEqual(
+    [...all, await get('/api/about?package=a')].map((r) => r.json()),
+    [facts, facts, facts],
+  );
+  assert.deepEqual(asked, ['a'], 'once for everybody');
 });

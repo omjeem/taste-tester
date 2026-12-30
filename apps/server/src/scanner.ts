@@ -30,7 +30,7 @@ const NPM_FLAGS = [
 export type ScannerParts = {
   sandbox: Sandbox;
   store: Store;
-  registry: Registry;
+  registry: Pick<Registry, 'find'>;
   /** Null when there is no language model. Scans then use the rules only. */
   llm: Llm | null;
   log?: (message: string) => void;
@@ -115,7 +115,7 @@ export class Scanner {
       findings: [
         ...install.findings.map((finding) => ({ ...finding, phase: 'install' as const })),
         ...usage.findings.map((finding) => ({ ...finding, phase: 'usage' as const })),
-      ].filter((finding) => finding.points > 0),
+      ].filter((finding) => finding.tag !== null),
       timeoutMs: Math.min(40, secondsUntil(run.deadline)) * 1000,
       log,
     });
@@ -193,7 +193,7 @@ export class Scanner {
           steps: [input],
           tested: true,
         })
-          .findings.filter((finding) => finding.rule)
+          .findings.filter((finding) => finding.tag !== null)
           .slice(0, 10)
           .map((finding) => `${finding.note} (${finding.target})`),
       };
@@ -309,8 +309,7 @@ export class Scanner {
       steps: run.steps[phase],
       tested: run.tested[phase],
     });
-    const items = result.findings.slice(0, MOST_EVIDENCE).map(({ rule: _rule, ...finding }) => finding);
-    this.#parts.store.setEvidence(run.scan.id, phase, items);
+    this.#parts.store.setEvidence(run.scan.id, phase, result.findings.slice(0, MOST_EVIDENCE));
     this.#parts.onChange(run.scan.id);
     return result;
   }

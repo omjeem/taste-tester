@@ -1,6 +1,7 @@
 import { packagePath, type ScanSummary } from '@taste/shared';
 import { Link } from 'react-router';
 import { ago } from '../lib/time.ts';
+import { Tags } from './tags.tsx';
 import { ResultTag } from './verdict.tsx';
 
 /** Where a click on a test leads: to the lasting report, or to the live view while there is none. */
@@ -35,6 +36,11 @@ export function ScanList({ scans }: { scans: ScanSummary[] }) {
               <span className="ml-2">
                 <DemoLabel />
               </span>
+            )}
+            {scan.tags.length > 0 && (
+              <div className="mt-1.5">
+                <Tags tags={scan.tags} most={3} />
+              </div>
             )}
           </div>
           <ResultTag scan={scan} />

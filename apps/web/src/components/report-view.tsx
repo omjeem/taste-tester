@@ -1,8 +1,17 @@
-import { type Coverage, coverageText, type ScanReport, type Step, type ToolName } from '@taste/shared';
+import {
+  type Coverage,
+  coverageText,
+  type ScanReport,
+  type Step,
+  type ToolName,
+  tagsOf,
+} from '@taste/shared';
 import type { ReactNode } from 'react';
 import { date, dateTime, seconds } from '../lib/time.ts';
-import { Bill } from './bill.tsx';
+import { Facts } from './facts.tsx';
+import { Recorded } from './recorded.tsx';
 import { DemoLabel } from './scan-list.tsx';
+import { TagLinks } from './tags.tsx';
 import { ResultStamp } from './verdict.tsx';
 
 /** A report, finished or not. Text from a package is only ever shown as plain text. */
@@ -30,8 +39,11 @@ export function ReportView({
             </p>
           )}
           {report.description && <p className="mt-2 max-w-prose text-ink-soft">{report.description}</p>}
+          {!report.demo && <Facts name={report.package} />}
         </div>
         <ResultStamp scan={report} />
+        {/* Next to tags that are only good to know, the sentence is a question about them. */}
+        {report.verdict === 'yellow' && <TagLinks tags={report.tags} />}
         {report.status === 'done' && <p className="max-w-prose text-xl leading-snug">{report.summary}</p>}
         {failed && (
           <div className="max-w-prose space-y-2">
@@ -39,6 +51,7 @@ export function ReportView({
             <p className="text-ink-soft">There is no result. That is neither a good sign nor a bad one.</p>
           </div>
         )}
+        {report.verdict !== 'yellow' && <TagLinks tags={tagsOf(report)} />}
         {progress}
         {(report.finishedAt || actions) && (
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-base text-ink-soft">
@@ -58,7 +71,7 @@ export function ReportView({
         )}
       </header>
 
-      {report.status !== 'queued' && <Bill report={report} />}
+      {report.status !== 'queued' && <Recorded report={report} />}
       {report.status === 'done' && <Explanation report={report} />}
       {report.steps.length > 0 && <Steps steps={report.steps} />}
       {report.coverage && <CoverageBar coverage={report.coverage} />}
@@ -68,7 +81,7 @@ export function ReportView({
 }
 
 function Explanation({ report }: { report: ScanReport }) {
-  if (!report.evidence.some((evidence) => evidence.points > 0)) return null;
+  if (report.tags.length === 0) return null;
   return (
     <section aria-labelledby="explanation" className="max-w-prose">
       <h2 id="explanation" className="text-2xl">
@@ -77,7 +90,7 @@ function Explanation({ report }: { report: ScanReport }) {
       <p className="mt-2">{report.explanation ?? 'Explanation unavailable.'}</p>
       {report.explanation && (
         <p className="mt-2 text-base text-ink-soft">
-          A language model wrote this from the evidence above. It did not decide the result.
+          A language model wrote this from the recording. It did not decide the result.
         </p>
       )}
     </section>

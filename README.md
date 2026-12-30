@@ -7,8 +7,9 @@ taste add cool-dates      # instead of: npm install cool-dates
 ```
 
 TasteTester installs and uses the package inside an isolated [Fly.io Sprite](https://fly.io/sprites) that holds only
-fake secrets. It records what the package does and shows you a report. If nothing suspicious was seen, the command
-installs that exact version on your computer. If something was, it shows you the evidence and asks first.
+fake secrets. It records what the package does and tells you in a few tags, such as "Opens AWS logins" or "Contacts
+example.com on install". If there is nothing to know, the command installs that exact version on your computer. If there
+is, it shows you the tags and asks first.
 
 ## The problem
 
@@ -22,22 +23,40 @@ loads the package and calls it. That is where a careful attacker would hide.
 2. **Install.** npm installs the exact version with install scripts switched on. Only the npm registry can be reached.
 3. **Use.** The network is cut off completely. A language model reads the README and writes short scripts that call the
    package's functions. Functions it did not reach are called with simple sample values.
-4. **Score.** Fixed rules turn the recording into points. Every point links to the evidence behind it.
-5. **Explain.** The language model describes the evidence in plain words. It never decides the result.
+4. **Label.** Fixed rules turn the recording into tags. Every tag links to what was recorded.
+5. **Explain.** The language model describes it in plain words. It never decides the result, and it never says whether
+   something is normal for a package: it would believe a thief with a familiar name.
 
-| Points     | Result                                                                 |
-| ---------- | ---------------------------------------------------------------------- |
-| 0 to 19    | Nothing suspicious seen                                                |
-| 20 to 59   | Some unusual behaviour                                                 |
-| 60 or more | Suspicious behaviour                                                   |
-| none       | Not tested, or couldn't finish. Neither is ever shown as a good result |
+## What the result means
 
-Installing and using a package are scored separately, and the overall result is the worse of the two. The points and the
-list of normal behaviour are in one file: [`packages/rules/src/settings.ts`](packages/rules/src/settings.ts).
+A tag is a fact, not an accusation. An AWS library has to open AWS logins, a date library does not, and only you know which
+of the two you wanted. It works like the allergens on a menu.
+
+| Result                          | When                                                                         |
+| ------------------------------- | ---------------------------------------------------------------------------- |
+| Nothing unusual seen            | No tags, or only "Runs a script on install", which many ordinary packages do |
+| Good to know before you install | Tags for anything that most packages do not do                               |
+| Acts like an attack             | Something with no good reason, see below                                     |
+| Not tested, Couldn't finish     | Neither is ever shown as a good result                                       |
+
+Only these count as an attack:
+
+- It used one of the fake secrets that we planted, for example in a hostname or a file.
+- It hid something from the recording, or went for the controls of the test machine.
+- It opened something private and also went to a server that has nothing to do with it. AWS logins and `amazonaws.com`
+  belong together, AWS logins and any other server do not.
+- It opened something private while it was only being installed.
+
+Next to the tags you see how often the package is downloaded and since when it exists. A copy with a familiar name is
+usually new and hardly used. What counts as private or normal, and the words for it, are in one file:
+[`packages/rules/src/settings.ts`](packages/rules/src/settings.ts).
 
 ## What it cannot tell you
 
-- "Nothing suspicious seen" means exactly that. It is not a promise that a package has no problems.
+- "Nothing unusual seen" means exactly that. It is not a promise that a package has no problems.
+- Whether a tag is a problem. An attack can also hide behind something that looks fitting, for example by sending what it
+  took to a server of the same cloud.
+- Whether the downloads are real. A robot can push that number up, so it only helps when it is low.
 - A package can notice that it is being watched, or wait for a certain day, and behave well until then.
 - Only the functions that were called were tested. Each report lists the ones that were not.
 - Tests run on Linux. A package may do something else on macOS or Windows.
@@ -56,20 +75,20 @@ flowchart LR
 The main Sprite never runs an unknown package or a script that the model wrote. Everything unknown happens on the test
 Sprite. Scans wait in a queue in SQLite, so a restart loses nothing.
 
-| Folder             | Job                                                                    |
-| ------------------ | ---------------------------------------------------------------------- |
-| `apps/server`      | Fastify API, limits, queue, live updates. Serves the web app           |
-| `apps/web`         | React app                                                              |
-| `apps/cli`         | The `taste` command                                                    |
-| `packages/sandbox` | The only code that talks to the Sprites API                            |
-| `packages/llm`     | The only code that talks to Gemini                                     |
-| `packages/agent`   | Chooses how to use a package, and explains the evidence                |
-| `packages/trace`   | Turns recordings into files, hosts, programs and variables             |
-| `packages/rules`   | Turns those into points and a result. Plain functions, no side effects |
-| `packages/db`      | SQLite schema and queries                                              |
-| `packages/config`  | Reads and checks the settings                                          |
-| `packages/shared`  | Types and wording that the server, web app and command share           |
-| `sandbox-assets`   | Scripts that run on the test Sprite                                    |
+| Folder             | Job                                                                  |
+| ------------------ | -------------------------------------------------------------------- |
+| `apps/server`      | Fastify API, limits, queue, live updates. Serves the web app         |
+| `apps/web`         | React app                                                            |
+| `apps/cli`         | The `taste` command                                                  |
+| `packages/sandbox` | The only code that talks to the Sprites API                          |
+| `packages/llm`     | The only code that talks to Gemini                                   |
+| `packages/agent`   | Chooses how to use a package, and explains what was recorded         |
+| `packages/trace`   | Turns recordings into files, hosts, programs and variables           |
+| `packages/rules`   | Turns those into tags and a result. Plain functions, no side effects |
+| `packages/db`      | SQLite schema and queries                                            |
+| `packages/config`  | Reads and checks the settings                                        |
+| `packages/shared`  | Types and wording that the server, web app and command share         |
+| `sandbox-assets`   | Scripts that run on the test Sprite                                  |
 
 ### Why Sprites
 
@@ -100,7 +119,7 @@ knows which of the two is in use.
   does anything else. A mistake in the code cannot reach the main Sprite.
 - **Text is only text.** READMEs, file names and output can try to influence the model or the page. They are marked as
   data in prompts, shown as plain text in the browser, and stripped of control characters in the terminal. The model has
-  no influence on the points.
+  no influence on the tags.
 
 ## Open to everyone, within limits
 

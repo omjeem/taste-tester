@@ -4,7 +4,7 @@ import { cached, createRegistry, DEMO_NAME, RegistryError } from './registry.ts'
 
 const document = {
   'dist-tags': { latest: '2.1.0', next: '3.0.0-rc.1' },
-  time: { '2.1.0': '2026-01-02T03:04:05.000Z' },
+  time: { created: '2012-12-05T00:00:00.000Z', '2.1.0': '2026-01-02T03:04:05.000Z' },
   readme: '# Thing',
   versions: {
     '1.0.0': { version: '1.0.0', scripts: { postinstall: 'node x.js', test: 'y' }, bin: 'cli.js' },
@@ -20,7 +20,8 @@ function registry(body: unknown = document, status = 200) {
     asked.push(String(url));
     return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
   }) as typeof fetch;
-  return { find: (name: string, wanted: string) => createRegistry(fetcher).find({ name, wanted }), asked };
+  const { find, downloads } = createRegistry(fetcher);
+  return { find: (name: string, wanted: string) => find({ name, wanted }), downloads, asked };
 }
 
 test('finds the exact version behind a tag, a range or a version', async () => {
@@ -52,6 +53,7 @@ test('collects what the scan needs to know', async () => {
     ],
     ['A thing', '# Thing', Date.UTC(2026, 0, 2, 3, 4, 5), ['thing', 'other'], [], false],
   );
+  assert.equal(latest.firstPublishedAt, Date.UTC(2012, 11, 5));
   const old = await find('@scope/thing', '1.0.0');
   assert.deepEqual([old.installScripts, old.commands, old.publishedAt], [['node x.js'], ['thing'], null]);
   assert.deepEqual((await find('thing', '2.9.0')).installScripts, ['node-gyp rebuild']);
@@ -78,7 +80,7 @@ test('serves the demo package from this repository, never from npm', async () =>
 
 test('remembers an answer for a moment, but not a failure', async () => {
   const good = registry();
-  const once = cached({ find: ({ name, wanted }) => good.find(name, wanted) });
+  const once = cached({ ...good, find: ({ name, wanted }) => good.find(name, wanted) });
   await Promise.all([
     once.find({ name: 'thing', wanted: 'latest' }),
     once.find({ name: 'thing', wanted: 'latest' }),
@@ -87,7 +89,15 @@ test('remembers an answer for a moment, but not a failure', async () => {
   assert.equal(good.asked.length, 2);
 
   const bad = registry({}, 500);
-  const failing = cached({ find: ({ name, wanted }) => bad.find(name, wanted) });
+  const failing = cached({ ...bad, find: ({ name, wanted }) => bad.find(name, wanted) });
   for (let i = 0; i < 2; i++) await assert.rejects(failing.find({ name: 'thing', wanted: 'latest' }));
   assert.equal(bad.asked.length, 2);
+});
+
+test('reads the downloads of a week, and refuses an odd answer', async () => {
+  const good = registry({ downloads: 7_750_000 });
+  assert.equal(await good.downloads('@scope/thing'), 7_750_000);
+  assert.deepEqual(good.asked, ['https://api.npmjs.org/downloads/point/last-week/@scope%2Fthing']);
+  for (const odd of [{}, { downloads: 'many' }, { downloads: -1 }, { downloads: 1.5 }])
+    await assert.rejects(registry(odd).downloads('thing'), RegistryError);
 });

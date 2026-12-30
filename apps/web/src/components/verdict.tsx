@@ -1,4 +1,4 @@
-import { resultText, type ScanStatus, type Verdict } from '@taste/shared';
+import { resultText, type ScanStatus, SHORT_TEXT, type Verdict } from '@taste/shared';
 
 type Look = 'green' | 'yellow' | 'red' | 'not_tested' | 'failed' | 'busy';
 
@@ -10,7 +10,7 @@ export function lookOf(scan: { status: ScanStatus; verdict: Verdict | null }): L
 
 export const TONE: Record<Look, string> = {
   green: 'bg-spinach-tint text-spinach',
-  yellow: 'bg-turmeric-tint text-turmeric',
+  yellow: 'bg-blueberry-tint text-blueberry',
   red: 'bg-paprika-tint text-paprika',
   not_tested: 'bg-pewter-tint text-pewter',
   failed: 'bg-pewter-tint text-pewter',
@@ -30,8 +30,8 @@ export function Mark({ look, className = 'size-5' }: { look: Look; className?: s
       )}
       {look === 'yellow' && (
         <>
-          <path d="M12 3.6 21.4 20H2.6z" {...line} strokeLinejoin="round" />
-          <path d="M12 10v4.4M12 17.3v.1" {...line} />
+          <path d="M12.6 3.6h7.8v7.8l-9 9-7.8-7.800z" {...line} strokeLinejoin="round" />
+          <circle cx="16.300" cy="7.700" r="1.700" fill="currentColor" />
         </>
       )}
       {look === 'red' && (
@@ -73,7 +73,7 @@ export function ResultTag({ scan }: { scan: Result }) {
       className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-sm font-semibold ${TONE[look]}`}
     >
       <Mark look={look} className="size-4" />
-      {resultText(scan)}
+      {resultText(scan, SHORT_TEXT)}
     </span>
   );
 }

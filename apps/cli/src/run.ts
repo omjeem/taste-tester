@@ -2,7 +2,10 @@ import { parseArgs } from 'node:util';
 import {
   isExactVersion,
   isValidPackageName,
+  NO_FACTS,
+  type PackageFacts,
   type PackageSpec,
+  packageFacts,
   packagePath,
   parsePackageSpec,
   type ScanReport,
@@ -24,7 +27,7 @@ export const HELP = `Test an npm package on a throwaway computer before it touch
 
 You need no account. New tests are limited to a number per day, saved results are not.
 
-"check" ends with 0 when nothing suspicious was seen, and with 1 for anything else.
+"check" ends with 0 when nothing unusual was seen, and with 1 for anything else.
 "add" ends with 0 only when the package was installed. Problems with the command itself end with 2.`;
 
 /** Everything the command needs from the outside, so tests can replace it. */
@@ -55,7 +58,7 @@ const STAGE_TEXT: Record<Stage, string> = {
   resetting: 'Resetting the test machine to a clean copy',
   installing: 'Installing the package there',
   using: 'Using the package with the network cut off',
-  reviewing: 'Scoring what was recorded',
+  reviewing: 'Putting the result together',
   finished: 'Finished',
 };
 
@@ -71,7 +74,7 @@ export async function run(world: World): Promise<number> {
 }
 
 type Flags = { fresh: boolean; json: boolean };
-type Found = { report: ScanReport; saved: boolean };
+type Found = { report: ScanReport; saved: boolean; facts: PackageFacts };
 
 class Command {
   readonly #world: World;
@@ -139,14 +142,19 @@ class Command {
     if (!green) {
       if (flags.json || !world.confirm)
         return stop('Nothing was installed, because nobody was there to decide.');
-      if (!(await world.confirm(`Install ${plain(report.package)}@${plain(report.version)} anyway?`))) {
+      // Tags are facts, so they only make it a question. For everything else the answer should be no.
+      const anyway = report.verdict === 'yellow' ? '' : ' anyway';
+      if (!(await world.confirm(`Install ${plain(report.package)}@${plain(report.version)}${anyway}?`))) {
         return stop('Nothing was installed.');
       }
     }
 
     const skipScripts = report.status !== 'done' || report.installVerdict !== 'green';
-    if (skipScripts)
-      world.err('Its install scripts are switched off, because the test could not clear them.');
+    if (skipScripts) {
+      const seen = report.installVerdict === 'yellow' || report.installVerdict === 'red';
+      const why = seen ? 'of what the install did in the test' : 'the install was not tested';
+      world.err(`Its install scripts are switched off, because ${why}.`);
+    }
     const args = [
       'install',
       ...forNpm,
@@ -173,15 +181,24 @@ class Command {
     const exact = `${lookup.package}@${lookup.version}`;
     if (lookup.saved && !fresh) {
       const report = await this.#api<ScanReport>(`/api/scans/${lookup.saved.id}`);
-      world.status(null);
-      return { report: this.#sameVersion(report, exact), saved: true };
+      return this.#found(this.#sameVersion(report, exact), true);
     }
     const asked = await this.#api<{ kind: string; scan: ScanSummary }>('/api/scans', {
       package: exact,
       fresh,
     });
     const report = this.#sameVersion(await this.#wait(asked.scan.id), exact);
-    return { report, saved: asked.kind === 'saved' };
+    return this.#found(report, asked.kind === 'saved');
+  }
+
+  /** Adds how much the package is used. That is only an extra, so it may be missing. */
+  async #found(report: ScanReport, saved: boolean): Promise<Found> {
+    const about = `/api/about?package=${encodeURIComponent(report.package)}`;
+    const facts = report.demo
+      ? NO_FACTS
+      : await this.#api<unknown>(about).then(packageFacts.parse, () => NO_FACTS);
+    this.world.status(null);
+    return { report, saved, facts };
   }
 
   async #wait(id: string): Promise<ScanReport> {
@@ -219,18 +236,19 @@ class Command {
     return report;
   }
 
-  #show({ report, saved }: Found): void {
+  #show({ report, saved, facts }: Found): void {
     const { world } = this;
     if (saved && report.finishedAt) {
       world.out(
         `Showing a saved result from ${age(report.finishedAt, world.now())}. Use --fresh to test again.`,
       );
     }
-    for (const line of reportLines(report, this.#link(report), world.style)) world.out(line);
+    const lines = reportLines(report, facts, this.#link(report), world.style, world.now());
+    for (const line of lines) world.out(line);
   }
 
-  #json({ report, saved }: Found, more: Record<string, unknown> = {}): string {
-    return JSON.stringify({ ...report, saved, url: this.#link(report), ...more });
+  #json({ report, saved, facts }: Found, more: Record<string, unknown> = {}): string {
+    return JSON.stringify({ ...report, ...facts, saved, url: this.#link(report), ...more });
   }
 
   #link(report: ScanReport): string {

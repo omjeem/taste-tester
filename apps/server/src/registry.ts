@@ -8,6 +8,8 @@ export type PackageInfo = {
   description: string | null;
   readme: string | null;
   publishedAt: number | null;
+  /** When the first version of the package appeared. */
+  firstPublishedAt: number | null;
   /** Commands that npm runs during an install, as the package declares them. */
   installScripts: string[];
   /** Commands that the package adds. */
@@ -29,9 +31,12 @@ export class RegistryError extends Error {
 export interface Registry {
   /** Finds the exact version that a name, range or tag stands for. */
   find(spec: PackageSpec): Promise<PackageInfo>;
+  /** How often npm says that the package was downloaded in the last week. */
+  downloads(name: string): Promise<number>;
 }
 
 const REGISTRY = 'https://registry.npmjs.org';
+const DOWNLOADS = 'https://api.npmjs.org/downloads/point/last-week';
 const LARGEST_ANSWER = 60 * 1024 * 1024;
 
 type Manifest = {
@@ -64,19 +69,25 @@ export function createRegistry(fetcher: typeof fetch = fetch): Registry {
       }
 
       // The full document has the README and the dates, but can be tens of megabytes for a popular package.
-      const document = await load<Packument>(fetcher, name);
+      const document = await load<Packument>(fetcher, REGISTRY, name);
       const versions = document.versions ?? {};
       const version = choose(wanted, versions, document['dist-tags'] ?? {});
       const manifest = version ? versions[version] : undefined;
       if (!version || !manifest) {
         throw new RegistryError('not_found', `${name} has no version that matches "${wanted}".`);
       }
-      const published = Date.parse(document.time?.[version] ?? '');
       return {
         ...describe({ ...manifest, version }, name),
         readme: text(manifest.readme) ?? text(document.readme),
-        publishedAt: Number.isNaN(published) ? null : published,
+        publishedAt: time(document.time?.[version]),
+        firstPublishedAt: time(document.time?.created),
       };
+    },
+    async downloads(name) {
+      const { downloads } = await load<{ downloads?: unknown }>(fetcher, DOWNLOADS, name);
+      if (typeof downloads !== 'number' || !Number.isSafeInteger(downloads) || downloads < 0)
+        throw new RegistryError('unavailable', `npm did not say how often ${name} is downloaded.`);
+      return downloads;
     },
   };
 }
@@ -85,6 +96,7 @@ export function createRegistry(fetcher: typeof fetch = fetch): Registry {
 export function cached(registry: Registry, keepMs = 60_000, most = 200): Registry {
   const known = new Map<string, { until: number; answer: Promise<PackageInfo> }>();
   return {
+    downloads: (name) => registry.downloads(name),
     find(spec) {
       const key = `${spec.name}@${spec.wanted}`;
       const found = known.get(key);
@@ -101,10 +113,10 @@ export function cached(registry: Registry, keepMs = 60_000, most = 200): Registr
   };
 }
 
-async function load<T>(fetcher: typeof fetch, name: string): Promise<T> {
+async function load<T>(fetcher: typeof fetch, from: string, name: string): Promise<T> {
   let response: Response;
   try {
-    response = await fetcher(`${REGISTRY}/${name.replace('/', '%2F')}`, {
+    response = await fetcher(`${from}/${name.replace('/', '%2F')}`, {
       headers: { accept: 'application/json' },
       signal: AbortSignal.timeout(30_000),
     });
@@ -151,6 +163,7 @@ function describe(manifest: Manifest, name: string): PackageInfo {
     description: text(manifest.description),
     readme: null,
     publishedAt: null,
+    firstPublishedAt: null,
     installScripts,
     commands,
     demo: false,
@@ -158,3 +171,8 @@ function describe(manifest: Manifest, name: string): PackageInfo {
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value : null);
+
+function time(value: string | undefined): number | null {
+  const at = Date.parse(value ?? '');
+  return Number.isNaN(at) ? null : at;
+}

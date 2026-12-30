@@ -53,13 +53,12 @@ for (const id of ids) {
     `\n${report.package}@${report.version}: ${resultText(report)} (install ${report.installVerdict}, use ${report.usageVerdict}, ${seconds}s)`,
   );
   console.log(`  ${report.error ?? report.summary}`);
+  for (const tag of report.tags) console.log(`  * ${tag}`);
   if (report.explanation) console.log(`  Explained: ${report.explanation}`);
   for (const step of report.steps)
     console.log(`  - ${step.tool} (${step.exitCode ?? (step.timedOut ? 'stopped' : '-')}): ${step.reason}`);
   for (const e of report.evidence)
-    console.log(
-      `  ${String(e.points).padStart(3)}  ${e.phase.padEnd(7)} ${e.target.slice(0, 90)}  | ${e.note}`,
-    );
+    console.log(`  ${e.phase.padEnd(7)} ${e.target.slice(0, 90)}  | ${e.note} [${e.tag ?? 'noted'}]`);
   if (expected[report.package] && report.verdict !== expected[report.package]) failed = true;
 }
 store.close();

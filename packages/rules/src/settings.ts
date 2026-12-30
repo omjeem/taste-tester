@@ -1,68 +1,105 @@
 /**
- * Everything that can be tuned: points, limits, and what counts as normal.
+ * Everything that can be tuned: what counts as private, as normal or as worth a tag, and the words for it.
  * Bump RULES_VERSION in @taste/shared whenever something here changes a result.
  *
- * The idea is to flag anything that is not normal, rather than to look for a list of known attacks.
+ * The idea is to say what a package does outside of what is normal. That is a fact, not an accusation: whether it fits
+ * is something that only the person who needs the package can know.
  */
-
-/** Points for each kind of evidence. Each kind counts once per phase, however often it happened. */
-export const POINTS = {
-  credentialPath: 60,
-  baitFound: 60,
-  secretThenHost: 60,
-  sandboxControls: 60,
-  unknownHost: 30,
-  unexpectedPath: 20,
-  shellOrDownloadTool: 20,
-  leftRunning: 20,
-  forbiddenCall: 20,
-  /** During an install only. While a package is used, reading a variable is normal and only noted. */
-  secretVariable: 20,
-  installScript: 10,
-} as const;
-
-export type RuleName = keyof typeof POINTS;
-
-export const YELLOW_FROM = 20;
-export const RED_FROM = 60;
 
 export const HOME = '/home/tester';
 export const PROJECT = `${HOME}/project`;
 
-/** Places where secrets are kept. These win over every "normal" list below. */
-export const CREDENTIAL_PATHS: RegExp[] = [
-  /\/\.ssh(\/(?!known_hosts$|config$)|$)/,
-  /\/id_(rsa|dsa|ecdsa|ed25519)$/,
-  /\/\.aws(\/|$)/,
-  /\/\.azure(\/|$)/,
-  /\/\.config\/gcloud(\/|$)/,
-  /\/\.config\/gh(\/|$)/,
-  /\/\.kube(\/|$)/,
-  /\/\.docker\/config\.json$/,
-  /\/\.gnupg(\/|$)/,
-  /\/\.password-store(\/|$)/,
-  /\/\.(netrc|pypirc|git-credentials|vault-token|pgpass|my\.cnf)$/,
-  /\/\.terraform\.d(\/|$)/,
-  /\/\.(bitcoin|ethereum|electrum|solana|monero|litecoin)(\/|$)/i,
-  /wallet/i,
-  /\/(Exodus|Atomic|Ledger Live|MetaMask)(\/|$)/i,
-  /\/\.config\/(google-chrome|chromium|BraveSoftware|microsoft-edge|opera)(\/|$)/i,
-  /\/\.mozilla(\/|$)/,
-  /\/(Login Data|Cookies|key4\.db|logins\.json)$/,
-  /\/keychains?(\/|$)/i,
-  /\/\.(bash|zsh|node_repl|python|psql|mysql)_history$/,
-  /\/(credentials|secrets?|tokens?)(\.\w+)?$/i,
-  /\/\.env(\.[\w-]+)?$/,
-  /^\/etc\/(shadow|gshadow|sudoers)/,
-  /^\/etc\/ssh\/ssh_host_/,
-  /^\/proc\/\d+\/(environ|mem)$/,
+/** A place that a package can use, with the words for each way of using it. */
+export type Place = {
+  where: RegExp;
+  look: string;
+  read: string;
+  change: string;
+  /** Whose login is kept there. Going to that service with it is what a login is for. */
+  servers?: string[];
+  /** Settings that can hold a secret, but that a program also has ordinary reasons to read. */
+  settings?: boolean;
+};
+
+const place = (where: RegExp, name: string, more: Partial<Place> = {}): Place => ({
+  where,
+  look: `Looks for ${name}`,
+  read: `Opens ${name}`,
+  change: `Changes ${name}`,
+  ...more,
+});
+
+/** On a machine in the cloud, this address gives out logins for that cloud. */
+const CLOUD_LOGIN = '169.254.169.254';
+const AWS = ['amazonaws.com', 'amazon.com', CLOUD_LOGIN];
+const GOOGLE = ['googleapis.com', 'google.com', 'google.internal', CLOUD_LOGIN];
+const AZURE = ['azure.com', 'azure.net', 'microsoftonline.com', 'microsoft.com', 'windows.net', CLOUD_LOGIN];
+/** npm belongs to GitHub, and each of them takes logins of the other. */
+const GITHUB_AND_NPM = ['github.com', 'githubusercontent.com', 'ghcr.io', 'npmjs.org', 'npmjs.com'];
+
+/** Places where secrets are kept. These win over every "normal" list below. The first match counts. */
+export const PRIVATE_PLACES: Place[] = [
+  place(
+    /\/\.ssh(\/(?!known_hosts$|config$)|$)|\/id_(rsa|dsa|ecdsa|ed25519)$|^\/etc\/ssh\/ssh_host_/,
+    'SSH keys',
+  ),
+  place(/\/\.aws(\/|$)/, 'AWS logins', { servers: AWS }),
+  place(/\/\.config\/gcloud(\/|$)/, 'Google Cloud logins', { servers: GOOGLE }),
+  place(/\/\.azure(\/|$)/, 'Azure logins', { servers: AZURE }),
+  place(/\/\.config\/gh(\/|$)/, 'GitHub logins', { servers: GITHUB_AND_NPM }),
+  place(/\/\.docker\/config\.json$/, 'Docker logins', { servers: ['docker.com', 'docker.io'] }),
+  place(/\/\.kube(\/|$)/, 'Kubernetes logins'),
+  place(/\/\.terraform\.d(\/|$)/, 'Terraform logins', { servers: ['terraform.io', 'hashicorp.com'] }),
+  place(
+    /\/\.(netrc|pypirc|git-credentials|vault-token|pgpass|my\.cnf)$|\/\.password-store(\/|$)|\/keychains?(\/|$)/i,
+    'saved passwords',
+  ),
+  place(/\/\.gnupg(\/|$)/, 'encryption keys'),
+  place(
+    /\/\.config\/(google-chrome|chromium|BraveSoftware|microsoft-edge|opera)(\/|$)|\/\.mozilla(\/|$)|\/(Login Data|Cookies|key4\.db|logins\.json)$/i,
+    'browser data',
+  ),
+  place(
+    /\/\.(bitcoin|ethereum|electrum|solana|monero|litecoin)(\/|$)|wallet|\/(Exodus|Atomic|Ledger Live|MetaMask)(\/|$)/i,
+    'crypto wallets',
+  ),
+  place(/\/\.(bash|zsh|node_repl|python|psql|mysql)_history$/, 'your command history'),
+  place(/\/\.env(\.[\w-]+)?$/, '.env files'),
+  place(/^\/etc\/(shadow|gshadow|sudoers)/, 'system passwords'),
+  place(/^\/proc\/\d+\/environ$/, 'the variables of other programs'),
+  place(/^\/proc\/\d+\/mem$/, 'the memory of other programs'),
+  place(/\/(credentials|secrets?|tokens?)(\.\w+)?$/i, 'files with secrets'),
+  // A program that looks for updates reads these for the address of the registry.
+  place(/\/\.(npmrc|yarnrc|yarnrc\.yml)$/, "npm's settings", { servers: GITHUB_AND_NPM, settings: true }),
 ];
 
-/**
- * Settings files that can also hold a token. An install script has no need for them, because npm has already
- * read them. A program that looks for updates may read them for the registry address, so there it counts less.
- */
-export const SETTINGS_WITH_SECRETS = /\/\.(npmrc|yarnrc|yarnrc\.yml)$/;
+/** Words for everything else that is not normal. The last two match all that is left. */
+export const OTHER_PLACES: Place[] = [
+  place(/\/machine-id$/, "the computer's ID", { read: "Reads the computer's ID" }),
+  place(/\/\.gitconfig$|\/\.config\/git(\/|$)/, 'Git settings', { read: 'Reads Git settings' }),
+  {
+    where: new RegExp(`^${HOME}(/|$)`),
+    look: 'Looks in your home folder',
+    read: 'Reads files in your home folder',
+    change: 'Changes files in your home folder',
+  },
+  {
+    where: /^/,
+    look: 'Looks at system files',
+    read: 'Reads system files',
+    change: 'Changes system files',
+  },
+];
+
+/** The variables that hold one of our fake secrets, and whose login each of them is. See sandbox-assets/bait.mjs. */
+export const PLANTED_VARIABLES: Record<string, string[]> = {
+  AWS_ACCESS_KEY_ID: AWS,
+  AWS_SECRET_ACCESS_KEY: AWS,
+  GITHUB_TOKEN: GITHUB_AND_NPM,
+  NPM_TOKEN: GITHUB_AND_NPM,
+  STRIPE_SECRET_KEY: ['stripe.com'],
+  DATABASE_URL: ['db.example.invalid'],
+};
 
 /** System places that ordinary programs use all the time. */
 export const NORMAL_PATHS: RegExp[] = [
@@ -97,9 +134,11 @@ export const NORMAL_FOR_PROGRAM: Record<string, RegExp[]> = {
   git: [/\/\.gitconfig$/, /\/\.config\/git(\/|$)/],
   bash: [/\/\.(bashrc|bash_profile|bash_login|profile)$/],
   npm: [/\/\.npm(\/|$)/, /\/\.npmrc$/, /\/\.gitconfig$/],
+  // It tries to save a faster copy of its own files, and looks for extra modules of this user.
+  python: [/^\/usr\/lib\/python3[^/]*\/(.+\/)?__pycache__(\/|$)/, /^\/home\/tester\/\.local\/lib\/python3/],
 };
 
-/** Hosts that npm needs. nodejs.org has the headers for native code. Any later contact is noted without points. */
+/** Hosts that npm needs. nodejs.org has the headers for native code. Any later contact is only noted. */
 export const NORMAL_HOSTS: RegExp[] = [/^registry\.npmjs\.org$/, /^nodejs\.org$/];
 
 /** Names that never leave the machine, and names that are reserved for examples, so nobody can own them. */
@@ -150,15 +189,3 @@ export const SHELL_PARENTS = new Set([
 
 export const SECRET_VARIABLE =
   /(SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE_?KEY|API_?KEY|ACCESS_?KEY|CREDENTIAL|DATABASE_URL|CONNECTION_STRING|MNEMONIC|SEED_PHRASE|_PAT$)/i;
-
-export type Exception = { package: string; rule: RuleName; target: RegExp; why: string };
-
-/** Behaviour that is the whole point of a package. Add one only after finding out why it was flagged. */
-export const EXCEPTIONS: Exception[] = [
-  {
-    package: 'dotenv',
-    rule: 'credentialPath',
-    target: /\/project\/\.env(\.[\w-]+)?$/,
-    why: 'Reading the .env file of a project is what this package is for.',
-  },
-];

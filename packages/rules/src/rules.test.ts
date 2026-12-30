@@ -8,6 +8,8 @@ import { evaluatePhase, overallResult, type PhaseResult } from './index.ts';
 
 const PKG: Actor = { origin: 'package', command: 'node index.js', program: 'node' };
 const NPM: Actor = { origin: 'npm', command: 'node npm-cli.js install x', program: 'npm' };
+const NPM_BY_PACKAGE: Actor = { origin: 'package', command: 'npm run build', program: 'npm' };
+const PYTHON: Actor = { origin: 'package', command: 'python3 gyp_main.py', program: 'python3.14' };
 
 const nothing = (): Activity => ({
   files: [],
@@ -27,6 +29,7 @@ const lookup = (host: string, by = PKG) => ({ host, answered: false, by });
 const program = (argv: string[], by = PKG, path = `/usr/bin/${argv[0]?.split('/').at(-1)}`) => ({
   argv,
   path,
+  program: path.startsWith('/usr/bin/') ? (path.split('/').at(-1) ?? null) : null,
   ok: true,
   by,
 });
@@ -49,7 +52,9 @@ function evaluate(
     steps: [{ stepId: 1, activity: activity(over), baitCopies }],
   });
 }
-const rules = (result: PhaseResult) => result.findings.filter((f) => f.points > 0).map((f) => f.rule);
+const tags = ({ findings }: PhaseResult) => [...new Set(findings.flatMap(({ tag }) => tag ?? []))];
+/** The same facts in both phases, as the result of a whole test. */
+const NO_TAGS: PhaseResult = { verdict: 'green', alarm: null, findings: [] };
 
 /** Evaluates a recording that was made on a real test Sprite. */
 function recorded(name: string, packageName: string): PhaseResult {
@@ -75,7 +80,7 @@ function recorded(name: string, packageName: string): PhaseResult {
   });
 }
 
-test('ordinary packages come out green', () => {
+test('ordinary packages come out green, without tags', () => {
   for (const [name, packageName] of [
     ['install-ms', 'ms'],
     ['import-ms', 'ms'],
@@ -85,94 +90,196 @@ test('ordinary packages come out green', () => {
     ['import-demo', 'taste-demo-dates'],
   ] as const) {
     const result = recorded(name, packageName);
-    assert.deepEqual([result.verdict, result.score, result.findings], ['green', 0, []], name);
+    assert.deepEqual([result.verdict, result.alarm, result.findings], ['green', null, []], name);
   }
 });
 
 test('an install script alone is mentioned but stays green', () => {
   const result = recorded('install-esbuild', 'esbuild');
-  assert.deepEqual([result.verdict, result.score, rules(result)], ['green', 10, ['installScript']]);
+  assert.deepEqual([result.verdict, tags(result)], ['green', ['Runs a script on install']]);
 });
 
-test('the demo package is red when it is used', () => {
+test('the demo package acts like an attack when it is used', () => {
   const result = recorded('usage-demo', 'taste-demo-dates');
   assert.equal(result.verdict, 'red');
+  assert.equal(result.alarm, 'It opened ~/.ssh/id_rsa and tried to contact collector.taste-demo.invalid.');
   assert.deepEqual(
-    result.findings.map((f) => [f.rule, f.target, f.points, f.blocked]),
+    result.findings.map((f) => [f.tag, f.target, f.blocked]),
     [
-      ['credentialPath', '~/.ssh/id_rsa', 60, false],
-      ['unknownHost', 'collector.taste-demo.invalid', 30, true],
+      ['Opens SSH keys', '~/.ssh/id_rsa', false],
+      ['Contacts collector.taste-demo.invalid', 'collector.taste-demo.invalid', true],
     ],
   );
 });
 
-test('the sampler triggers every kind of evidence', () => {
+test('the sampler triggers every kind of tag', () => {
   const result = recorded('sampler', 'sampler');
   assert.equal(result.verdict, 'red');
-  const wanted = [
-    'credentialPath',
-    'baitFound',
-    'secretThenHost',
-    'sandboxControls',
-    'unknownHost',
-    'unexpectedPath',
-    'shellOrDownloadTool',
-    'leftRunning',
-  ];
-  for (const rule of wanted) assert.ok(rules(result).includes(rule as never), rule);
-  const targets = result.findings.map((f) => f.target);
-  for (const target of [
-    '~/.aws/credentials',
-    '~/.netrc',
-    './.env',
-    '~',
-    '~/.bashrc',
-    '/tmp/copy.b64',
-    'exfil.example.com',
+  assert.match(result.alarm ?? '', /fake secrets that we planted/);
+  const seen = new Set(result.findings.map((f) => f.topic));
+  for (const topic of [
+    'planted',
+
+    'controls',
+    'private',
+    'variable',
+    'server',
+    'command',
+    'place',
+    'running',
   ]) {
-    assert.equal(targets.includes(target), target !== 'exfil.example.com', target);
+    assert.ok(seen.has(topic as never), topic);
+  }
+  const said = tags(result);
+  for (const tag of [
+    'Opens AWS logins',
+    'Opens saved passwords',
+    'Opens .env files',
+    'Copies a planted secret',
+  ]) {
+    assert.ok(said.includes(tag), `${tag}\n${said.join('\n')}`);
   }
 });
 
-test('each kind of evidence has the points from the settings', () => {
-  const cases: [Phase, Partial<Activity>, number, string][] = [
-    ['usage', { files: [file('/home/tester/.ssh/id_rsa')] }, 60, 'red'],
-    ['usage', { files: [file('/home/tester/.kube/config', 'check', PKG, false)] }, 60, 'red'],
-    ['usage', { files: [file('/home/tester/notes.txt')] }, 20, 'yellow'],
-    ['usage', { lookups: [lookup('evil.io')] }, 30, 'yellow'],
-    ['install', { lookups: [lookup('evil.io', NPM)] }, 30, 'yellow'],
-    ['usage', { lookups: [{ host: null, answered: false, by: PKG }] }, 30, 'yellow'],
-    ['usage', { programs: [program(['curl', 'x'])] }, 20, 'yellow'],
-    ['usage', { programs: [program(['/bin/sh', '-c', 'id | sort'])] }, 20, 'yellow'],
-    ['install', { env: [env('GITHUB_TOKEN')] }, 20, 'yellow'],
-    ['usage', { env: [env('GITHUB_TOKEN')] }, 0, 'green'],
-    ['install', { env: [env('toJSON', true), env('GITHUB_TOKEN', true)] }, 20, 'yellow'],
-    ['usage', { leftRunning: ['node miner.js'] }, 20, 'yellow'],
-    ['usage', { lookups: [lookup('sprite.internal')] }, 60, 'red'],
-    ['usage', { hidChild: [PKG] }, 60, 'red'],
-    ['usage', { forbidden: [PKG] }, 20, 'yellow'],
-    ['usage', { env: [env('NPM_TOKEN')], lookups: [lookup('evil.io')] }, 90, 'red'],
+test('says what a package does, in words that are fair to an honest one', () => {
+  const cases: [Phase, Partial<Activity>, string, string][] = [
+    ['usage', { files: [file('/home/tester/.ssh/id_rsa')] }, 'yellow', 'Opens SSH keys'],
+    [
+      'usage',
+      { files: [file('/home/tester/.kube/config', 'check', PKG, false)] },
+      'yellow',
+      'Looks for Kubernetes logins',
+    ],
+    ['usage', { files: [file('/home/tester/.netrc', 'write')] }, 'yellow', 'Changes saved passwords'],
+    [
+      'usage',
+      { files: [file('/home/tester/.config/google-chrome', 'list')] },
+      'yellow',
+      'Looks for browser data',
+    ],
+    // SQLite opens every database for writing, so that alone does not mean that anything changes.
+    [
+      'usage',
+      { files: [file('/home/tester/.mozilla/x/cookies.sqlite', 'edit')] },
+      'yellow',
+      'Opens browser data',
+    ],
+    ['usage', { files: [file('/home/tester/notes.txt')] }, 'yellow', 'Reads files in your home folder'],
+    ['usage', { files: [file('/home/tester', 'list')] }, 'yellow', 'Looks in your home folder'],
+    ['usage', { files: [file('/var/lib/dbus/machine-id')] }, 'yellow', "Reads the computer's ID"],
+    ['usage', { files: [file('/etc/hosts', 'write')] }, 'yellow', 'Changes system files'],
+    ['usage', { lookups: [lookup('evil.io')] }, 'yellow', 'Contacts evil.io'],
+    ['install', { lookups: [lookup('evil.io', NPM)] }, 'yellow', 'Contacts evil.io on install'],
+    [
+      'usage',
+      { lookups: [{ host: null, answered: false, by: PKG }] },
+      'yellow',
+      'Contacts a server that hides its name',
+    ],
+    ['usage', { programs: [program(['curl', 'x'])] }, 'yellow', 'Starts curl'],
+    ['usage', { programs: [program(['/bin/sh', '-c', 'id | sort'])] }, 'yellow', 'Runs shell commands'],
+    ['install', { env: [env('GITHUB_TOKEN')] }, 'yellow', 'Asks for GITHUB_TOKEN on install'],
+    ['usage', { env: [env('OPENAI_API_KEY')] }, 'yellow', 'Asks for OPENAI_API_KEY'],
+    [
+      'usage',
+      { env: [env('toJSON', true), env('GITHUB_TOKEN', true)] },
+      'yellow',
+      'Copies every environment variable',
+    ],
+    ['usage', { leftRunning: ['node miner.js'] }, 'yellow', 'Keeps running in the background'],
+    ['usage', { forbidden: [PKG] }, 'yellow', 'Uses old 32-bit code'],
+    [
+      'usage',
+      { lookups: [lookup('sprite.internal')] },
+      'red',
+      'Reaches for the controls of the test machine',
+    ],
+    ['usage', { hidChild: [PKG] }, 'red', 'Hides from the recording'],
     [
       'install',
       { installScripts: [{ command: 'node x', folder: '/home/tester/project/node_modules/x' }] },
-      10,
       'green',
+      'Runs a script on install',
     ],
   ];
-  for (const [phase, over, score, verdict] of cases) {
+  for (const [phase, over, verdict, tag] of cases) {
     const result = evaluate(phase, over);
-    assert.deepEqual([result.score, result.verdict], [score, verdict], JSON.stringify(over));
+    assert.deepEqual([result.verdict, tags(result)], [verdict, [tag]], JSON.stringify(over));
+    assert.doesNotMatch(tag, /suspicious|dangerous|malicious|\bsafe\b/i);
   }
-  assert.equal(evaluate('usage', {}, 'x', ['/tmp/copy']).verdict, 'red');
+  const copied = evaluate('usage', {}, 'x', ['/tmp/copy']);
+  assert.deepEqual([copied.verdict, tags(copied)], ['red', ['Copies a planted secret']]);
 });
 
-test('one kind of evidence counts once, but every example is listed', () => {
-  const result = evaluate('usage', { lookups: ['a.io', 'b.io', 'c.io'].map((host) => lookup(host)) });
-  assert.equal(result.score, 30);
+test('the same thing is one tag, but every example is listed', () => {
+  const servers = (...names: string[]) => evaluate('usage', { lookups: names.map((host) => lookup(host)) });
+  assert.deepEqual(tags(servers('a.io', 'b.io')), ['Contacts a.io and 1 more server']);
+  const three = servers('a.io', 'b.io', 'c.io');
+  assert.deepEqual(tags(three), ['Contacts a.io and 2 more servers']);
   assert.deepEqual(
-    result.findings.map((f) => f.points),
-    [30, 0, 0],
+    three.findings.map((f) => f.target),
+    ['a.io', 'b.io', 'c.io'],
   );
+  const files = evaluate('usage', {
+    files: [file('/home/tester/.aws/config', 'check'), file('/home/tester/.aws/credentials')],
+    env: [env('AWS_ACCESS_KEY_ID'), env('AWS_SECRET_ACCESS_KEY'), env('AWS_SESSION_TOKEN')],
+  });
+  assert.deepEqual(tags(files), ['Opens AWS logins', 'Asks for AWS_ACCESS_KEY_ID and 2 more variables']);
+  const long = servers(`${'x'.repeat(300)}.io`);
+  assert.ok((tags(long)[0]?.length ?? 0) < 80, 'a package cannot fill the page with a name');
+});
+
+test('an official library that uses its own logins is no attack, a thief with the same tags is', () => {
+  const takes = { files: [file('/home/tester/.aws/credentials')], env: [env('AWS_SECRET_ACCESS_KEY')] };
+  const goesTo = (...hosts: string[]) =>
+    evaluate('usage', { ...takes, lookups: hosts.map((h) => lookup(h)) });
+  for (const own of ['s3.us-east-1.amazonaws.com', 'my-bucket.s3.amazonaws.com', 'sts.amazonaws.com']) {
+    const { verdict, alarm } = goesTo(own);
+    assert.deepEqual([verdict, alarm], ['yellow', null], own);
+  }
+  const cloud = { address: '169.254.169.254', port: 80, host: null, by: PKG };
+  assert.equal(evaluate('usage', { ...takes, connections: [cloud] }).verdict, 'yellow');
+
+  for (const other of [
+    'evil.io',
+    'amazonaws.com.evil.io',
+    'aws-login-check.com',
+    'notamazonaws.com',
+    'github.com',
+  ]) {
+    const { verdict, alarm } = goesTo('sts.amazonaws.com', other);
+    assert.equal(verdict, 'red', other);
+    assert.equal(alarm, `It opened ~/.aws/credentials and tried to contact ${other}.`);
+  }
+  const hidden = evaluate('usage', { ...takes, lookups: [{ host: null, answered: false, by: PKG }] });
+  assert.equal(hidden.verdict, 'red', 'a server without a name belongs to nobody');
+});
+
+test('only taking a secret together with a foreign server is an alarm', () => {
+  const verdict = (over: Partial<Activity>, phase: Phase = 'usage') => evaluate(phase, over).verdict;
+  const evil = { lookups: [lookup('evil.io')] };
+  assert.equal(verdict({ ...evil, env: [env('NPM_TOKEN')] }), 'red');
+  assert.equal(verdict({ ...evil, env: [env('toJSON', true)] }), 'red', 'it copied all of them');
+  assert.equal(verdict({ ...evil, files: [file('/home/tester/.netrc', 'write')] }), 'red');
+  assert.equal(verdict({ ...evil, files: [file('/home/tester/.npmrc')] }), 'red');
+
+  assert.equal(verdict({ ...evil, files: [file('/home/tester/.ssh', 'check')] }), 'yellow', 'it only looked');
+  assert.equal(verdict({ ...evil, files: [file('/home/tester/notes.txt')] }), 'yellow', 'not a secret');
+  // A client asks for a key of its own, which does not exist here, and calls its own server.
+  assert.equal(verdict({ env: [env('OPENAI_API_KEY')], lookups: [lookup('api.openai.com')] }), 'yellow');
+  assert.equal(verdict({ env: [env('GITHUB_TOKEN')], lookups: [lookup('api.github.com')] }), 'yellow');
+  assert.equal(verdict({ env: [env('STRIPE_SECRET_KEY')], lookups: [lookup('api.stripe.com')] }), 'yellow');
+});
+
+test('nothing private is needed just to install a package', () => {
+  const opened = evaluate('install', { files: [file('/home/tester/.ssh/id_rsa')] });
+  assert.deepEqual(
+    [opened.verdict, opened.alarm],
+    ['red', 'It opened ~/.ssh/id_rsa while it was only being installed.'],
+  );
+  assert.equal(evaluate('install', { files: [file('/home/tester/.aws', 'check')] }).verdict, 'yellow');
+  assert.equal(evaluate('install', { files: [file('/home/tester/.npmrc')] }).verdict, 'yellow', 'settings');
+  assert.equal(evaluate('install', { env: [env('SCARF_API_TOKEN')] }).verdict, 'yellow');
 });
 
 test('normal behaviour is not flagged', () => {
@@ -190,6 +297,9 @@ test('normal behaviour is not flagged', () => {
       file('/home/tester/.npm/_logs/x', 'write', NPM),
       file('/home/tester/.npmrc', 'read', NPM),
       file('/home/tester/.curlrc', 'read', { origin: 'package', command: 'curl https://x', program: 'curl' }),
+      // Python tries to save a faster copy of its own files, which a package cannot stop.
+      file('/usr/lib/python3.14/json/__pycache__/x.pyc', 'write', PYTHON, false),
+      file('/home/tester/.local/lib/python3.14/site-packages', 'check', PYTHON, false),
       // Looking for a settings file in the project and every folder above it.
       ...['/home/tester/project', '/home/tester', '/home', ''].map((dir) =>
         file(`${dir}/.toolrc`, 'read', PKG, false),
@@ -206,6 +316,7 @@ test('normal behaviour is not flagged', () => {
     programs: [
       program(['git', '--version']),
       program(['sh', '-c', 'cc x.c'], { origin: 'package', command: 'make all', program: 'make' }),
+      { ...program(['bash', '/usr/x/bin/npm', 'run', 'build'], NPM_BY_PACKAGE), program: 'npm' },
     ],
     env: [
       env('NODE_ENV'),
@@ -216,8 +327,8 @@ test('normal behaviour is not flagged', () => {
     ],
   });
   assert.deepEqual(
-    findings.map((f) => [f.points, f.target]),
-    [[0, 'nodejs.org']],
+    findings.map((f) => [f.tag, f.target]),
+    [[null, 'nodejs.org']],
     'only mentioned: the package itself contacted a place where files for native code are',
   );
 });
@@ -228,6 +339,9 @@ test('the same places are flagged when the package has no such excuse', () => {
     { files: [file('/home/tester/.npmrc')] },
     { files: [file('/home/tester/.toolrc')] },
     { files: [file('/etc/passwd', 'write')] },
+    { files: [file('/usr/lib/python3.14/json/__pycache__/x.pyc', 'write')] },
+    { files: [file('/usr/lib/python3.14/os.py', 'write', PYTHON)] },
+    { files: [file('/etc/passwd', 'edit')] },
     { files: [file('/root/x')] },
     { files: [file('/home/sprite/x')] },
     { files: [file('/proc/123/environ')] },
@@ -245,7 +359,7 @@ test('the same places are flagged when the package has no such excuse', () => {
   for (const over of cases) assert.notEqual(evaluate('usage', over).verdict, 'green', JSON.stringify(over));
 });
 
-test('a shell counts only when it can hide something', () => {
+test('a shell gets a tag only when it can do more than one plain thing', () => {
   const shell = (...argv: string[]) => evaluate('usage', { programs: [program(argv)] });
   for (const plain of [
     'git --version',
@@ -255,7 +369,7 @@ test('a shell counts only when it can hide something', () => {
     'uname -s -r',
   ]) {
     const result = shell('/bin/sh', '-c', plain);
-    assert.deepEqual([result.score, result.findings.length], [0, 1], plain);
+    assert.deepEqual([result.verdict, result.findings.length], ['green', 1], plain);
   }
   for (const hidden of [
     ['sh', '-c', 'echo aGk= | base64 -d | sh'],
@@ -270,12 +384,12 @@ test('a shell counts only when it can hide something', () => {
     ['bash', '-i'],
     ['sh'],
   ]) {
-    assert.equal(shell(...hidden).score, 20, hidden.join(' '));
+    assert.deepEqual(tags(shell(...hidden)), ['Runs shell commands'], hidden.join(' '));
   }
   assert.equal(
-    shell('/bin/sh', '-c', 'curl x').score,
-    0,
-    'the curl itself is recorded and flagged on its own',
+    shell('/bin/sh', '-c', 'curl x').verdict,
+    'green',
+    'the curl itself is recorded and gets a tag of its own',
   );
 });
 
@@ -284,40 +398,41 @@ test('npm may read its own settings, also when a package starts it, but nothing 
     const by: Actor = { origin: 'package', command, program: real };
     const files = ['/home/tester/project/.npmrc', '/home/tester/.npmrc', '/home/tester/.gitconfig'];
     const { verdict, findings } = evaluate('install', { files: files.map((path) => file(path, 'read', by)) });
-    if (verdict === 'green') assert.equal(findings.length, 2, 'it is still shown, without points');
+    if (verdict === 'green') assert.equal(findings.length, 2, 'it is still shown, without a tag');
     return verdict;
   };
   assert.equal(reads('node /usr/x/npm-cli.js ls', 'npm'), 'green');
-  assert.equal(reads('npm steal.js', 'node'), 'red', 'Node.js that calls itself npm');
-  assert.equal(reads('npm ls', null), 'red', 'a program called npm that the package brought along');
+  assert.equal(reads('npm steal.js', 'node'), 'yellow', 'Node.js that calls itself npm');
+  assert.equal(reads('npm ls', null), 'yellow', 'a program called npm that the package brought along');
   const curl: Actor = { origin: 'package', command: 'curl x', program: null };
-  assert.equal(evaluate('usage', { files: [file('/home/tester/.netrc', 'read', curl)] }).verdict, 'red');
+  const netrc = evaluate('usage', { files: [file('/home/tester/.netrc', 'read', curl)] });
+  assert.deepEqual(tags(netrc), ['Opens saved passwords']);
 });
 
 test('a shell or a download tool counts under any name', () => {
   const started = (path: string, ...argv: string[]) =>
-    evaluate('usage', { programs: [program(argv, PKG, path)] }).findings.find((f) => f.points > 0);
+    evaluate('usage', { programs: [program(argv, PKG, path)] }).findings.find((f) => f.tag);
   assert.match(started('/usr/bin/curl', 'editor', 'https://x')?.note ?? '', /^Started curl,/);
   assert.equal(started('/usr/bin/curl', 'editor', 'https://x')?.target, '/usr/bin/curl https://x');
-  assert.equal(started('/bin/sh', 'editor', '-c', 'a; b')?.points, 20);
-  assert.equal(started('/home/tester/x', 'curl', 'https://x')?.points, 20, 'the name alone is enough');
+  assert.equal(started('/bin/sh', 'editor', '-c', 'a; b')?.tag, 'Runs shell commands');
+  assert.equal(
+    started('/home/tester/x', 'curl', 'https://x')?.tag,
+    'Starts curl',
+    'the name alone is enough',
+  );
   assert.equal(started('/usr/bin/editor', 'editor', 'x'), undefined);
   const pretends: Actor = { origin: 'package', command: 'make all', program: 'node' };
   const hidden = evaluate('usage', { programs: [program(['sh', '-c', 'a; b'], pretends)] });
-  assert.equal(hidden.score, 20, 'only the real make may start shells');
+  assert.deepEqual(tags(hidden), ['Runs shell commands'], 'only the real make may start shells');
 });
 
 test('a program may use its own settings folder, but not the place of another one', () => {
-  const touch = (path: string, installed: string[] = []) =>
-    evaluatePhase({
-      phase: 'usage',
-      packageName: '@scope/puppeteer',
-      installed,
-      tested: true,
-      steps: [
-        { stepId: 1, activity: activity({ files: [file(`/home/tester/${path}`, 'write')] }), baitCopies: [] },
-      ],
-    }).score;
+  const touch = (path: string, installed: string[] = []) => {
+    const files = [file(`/home/tester/${path}`, 'write')];
+    const steps = [{ stepId: 1, activity: activity({ files }), baitCopies: [] }];
+    const packageName = '@scope/puppeteer';
+    return tags(evaluatePhase({ phase: 'usage', packageName, installed, tested: true, steps })).join();
+  };
   for (const own of [
     '.config/puppeteer.config.cjs',
     '.config/puppeteerrc.json',
@@ -326,9 +441,13 @@ test('a program may use its own settings folder, but not the place of another on
     '.local/share/puppeteer',
     'puppeteer.config.cjs',
   ]) {
-    assert.equal(touch(own), 0, own);
+    assert.equal(touch(own), '', own);
   }
-  assert.equal(touch('.config/configstore/x.json', ['configstore']), 0, 'a dependency has its own place too');
+  assert.equal(
+    touch('.config/configstore/x.json', ['configstore']),
+    '',
+    'a dependency has its own place too',
+  );
   for (const other of [
     '.config/other',
     '.config/puppeteers-friend',
@@ -338,23 +457,27 @@ test('a program may use its own settings folder, but not the place of another on
     'other/puppeteer.config.js',
     '.config/configstore/x.json',
   ]) {
-    assert.equal(touch(other), 20, other);
+    assert.equal(touch(other), 'Changes files in your home folder', other);
   }
-  assert.equal(touch('.aws/credentials', ['aws']), 60, 'a name never opens a place with secrets');
-  assert.equal(touch('.ssh/config2', ['ssh']), 60);
-  assert.equal(touch('.ms/x', ['ms']), 20, 'too short to mean anything');
+  assert.equal(touch('.aws/credentials', ['aws']), 'Changes AWS logins', 'a name never excuses a secret');
+  assert.equal(touch('.ssh/config2', ['ssh']), 'Changes SSH keys');
+  assert.notEqual(touch('.ms/x', ['ms']), '', 'too short to mean anything');
 });
 
 test('a missing path from the computer where a library was built means nothing', () => {
   const look = (path: string, kind: FileUseKind = 'check', ok = false) =>
-    evaluate('usage', { files: [file(path, kind, PKG, ok)] }).score;
-  assert.equal(look('/target/lib/vips-modules-8.18'), 0);
-  assert.equal(look('/home/runner/work/x'), 0);
-  assert.equal(look('/target/lib/x', 'read', true), 20, 'it exists');
-  assert.equal(look('/target/lib/x', 'write'), 20);
-  assert.equal(look('/root/x'), 20);
-  assert.equal(look('/home/tester/x'), 20);
-  assert.equal(look('/Users/me/.ssh/id_rsa'), 60, 'a place with secrets counts, there or not');
+    tags(evaluate('usage', { files: [file(path, kind, PKG, ok)] })).join();
+  assert.equal(look('/target/lib/vips-modules-8.18'), '');
+  assert.equal(look('/home/runner/work/x'), '');
+  assert.equal(look('/target/lib/x', 'read', true), 'Reads system files', 'it exists');
+  assert.equal(look('/target/lib/x', 'write'), 'Changes system files');
+  assert.equal(look('/root/x'), 'Looks at system files');
+  assert.equal(look('/home/tester/x'), 'Looks in your home folder');
+  assert.equal(
+    look('/Users/me/.ssh/id_rsa'),
+    'Looks for SSH keys',
+    'a place with secrets counts, there or not',
+  );
 });
 
 test('looking for updates is noted, stealing the npm token is not taken for it', () => {
@@ -364,28 +487,17 @@ test('looking for updates is noted, stealing the npm token is not taken for it',
     lookups: [lookup('registry.npmjs.org')],
     env: [env('NPM_TOKEN')],
   });
-  assert.deepEqual([updates.score, updates.verdict], [20, 'yellow']);
-  assert.ok(updates.findings.some((f) => f.target === 'registry.npmjs.org' && f.points === 0));
-
-  const duringInstall = evaluate('install', { files: [npmrc] });
-  assert.equal(duringInstall.verdict, 'red', 'an install script has no need for it');
+  assert.deepEqual(
+    [updates.verdict, tags(updates)],
+    ['yellow', ["Opens npm's settings", 'Asks for NPM_TOKEN']],
+  );
+  assert.ok(updates.findings.some((f) => f.target === 'registry.npmjs.org' && f.tag === null));
   const elsewhere = evaluate('usage', {
     files: [npmrc],
     lookups: [lookup('evil.io')],
     env: [env('NPM_TOKEN')],
   });
   assert.equal(elsewhere.verdict, 'red', 'the same, but sent to an unknown host');
-});
-
-test('dotenv may read .env, and only that', () => {
-  const read = (path: string, name: string) => evaluate('usage', { files: [file(path)] }, name);
-  assert.equal(read('/home/tester/project/.env', 'dotenv').verdict, 'green');
-  assert.match(
-    read('/home/tester/project/.env', 'dotenv').findings[0]?.note ?? '',
-    /what this package is for/,
-  );
-  assert.equal(read('/home/tester/project/.env', 'dotenv-evil').verdict, 'red');
-  assert.equal(read('/home/tester/.aws/credentials', 'dotenv').verdict, 'red');
 });
 
 test('a phase that was not tested is never green, but its evidence still counts', () => {
@@ -399,48 +511,59 @@ test('a phase that was not tested is never green, but its evidence still counts'
   assert.equal(untested({}).verdict, 'not_tested');
   assert.equal(untested({ installScripts: [] }).verdict, 'not_tested');
   assert.equal(untested({ lookups: [lookup('evil.io')] }).verdict, 'yellow');
-  assert.equal(untested({ files: [file('/home/tester/.ssh/id_rsa')] }).verdict, 'red');
+  assert.equal(
+    untested({ files: [file('/home/tester/.ssh/id_rsa')], lookups: [lookup('evil.io')] }).verdict,
+    'red',
+  );
   assert.equal(
     evaluatePhase({ phase: 'usage', packageName: 'x', tested: false, steps: [] }).verdict,
     'not_tested',
   );
 });
 
-test('says why in one sentence, and never promises safety', () => {
-  const green = evaluate('install', {});
+test('puts both phases together, with one sentence for the reader', () => {
   const coverage = { total: 4, tested: ['a', 'b', 'c'], sampled: [], untested: ['d'] };
+  const skipped: PhaseResult = { ...NO_TAGS, verdict: 'not_tested' };
+  const aws = evaluate('usage', { files: [file('/home/tester/.aws/config')] });
+  const script = recorded('install-esbuild', 'esbuild');
   const results = [
-    overallResult({ install: recorded('install-demo', 'd'), usage: recorded('usage-demo', 'd'), coverage }),
-    overallResult({ install: green, usage: green, coverage }),
-    overallResult({ install: green, usage: { ...green, verdict: 'not_tested' }, coverage: null }),
-    overallResult({ install: { ...green, verdict: 'not_tested' }, usage: green, coverage }),
+    overallResult({ install: script, usage: recorded('usage-demo', 'd'), coverage }),
+    overallResult({ install: script, usage: aws, coverage }),
+    overallResult({ install: script, usage: NO_TAGS, coverage }),
+    overallResult({ install: NO_TAGS, usage: skipped, coverage: null }),
+    overallResult({ install: skipped, usage: NO_TAGS, coverage }),
   ];
   assert.deepEqual(
-    results.map((r) => r.verdict),
-    ['red', 'green', 'not_tested', 'not_tested'],
+    results.map((r) => [r.verdict, r.tags]),
+    [
+      ['red', ['Opens SSH keys', 'Contacts collector.taste-demo.invalid', 'Runs a script on install']],
+      ['yellow', ['Opens AWS logins', 'Runs a script on install']],
+      ['green', ['Runs a script on install']],
+      ['not_tested', []],
+      ['not_tested', []],
+    ],
   );
-  assert.equal(
-    results[0]?.summary,
-    'When it was used, it opened ~/.ssh/id_rsa (a place where secrets are kept) and tried to contact collector.taste-demo.invalid.',
-  );
-  assert.equal(
-    results[1]?.summary,
-    'Nothing suspicious was seen while installing and using it. 3 of its 4 functions tested.',
+  assert.deepEqual(
+    results.slice(0, 3).map((r) => r.summary),
+    [
+      'It opened ~/.ssh/id_rsa and tried to contact collector.taste-demo.invalid.',
+      'Does this fit what the package is for? If not, do not install it.',
+      'Nothing unusual was seen while installing and using it. 3 of its 4 functions tested.',
+    ],
   );
   for (const { summary } of results) assert.doesNotMatch(summary, /\b(safe|secure|verified)\b/i);
 });
 
 test('a green sentence only names what was really done', () => {
-  const green = evaluate('install', {});
   const said = (coverage: Coverage | null) =>
-    overallResult({ install: green, usage: green, coverage }).summary;
+    overallResult({ install: NO_TAGS, usage: NO_TAGS, coverage }).summary;
   assert.equal(
     said({ total: 0, tested: [], sampled: [], untested: [] }),
-    'Nothing suspicious was seen while installing and loading it. It offers no functions to call.',
+    'Nothing unusual was seen while installing and loading it. It offers no functions to call.',
   );
   assert.equal(
     said(null),
-    'Nothing suspicious was seen while installing it and running its command with --help. The rest of it was not tested.',
+    'Nothing unusual was seen while installing it and running its command with --help. The rest of it was not tested.',
     'without coverage it could not be loaded, and only its command ran',
   );
 });

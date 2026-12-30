@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { ScanReport, Verdict } from '@taste/shared';
+import type { PackageFacts, ScanReport, Verdict } from '@taste/shared';
 import { plain, until } from './print.ts';
 import { run, type World } from './run.ts';
 import { checkServer } from './settings.ts';
@@ -38,7 +38,7 @@ function report(verdict: Verdict | null, over: Partial<ScanReport> = {}): ScanRe
     finishedAt: NOW - 3 * 3_600_000,
     startedAt: NOW,
     queuePosition: null,
-    score: 0,
+    tags: [],
     explanation: null,
     coverage: null,
     description: null,
@@ -53,6 +53,7 @@ function report(verdict: Verdict | null, over: Partial<ScanReport> = {}): ScanRe
 
 type Options = {
   saved?: ScanReport;
+  facts?: PackageFacts;
   /** Answers to polling, one after another. */
   polls?: (ScanReport | Error)[];
   answer?: boolean | null;
@@ -129,6 +130,8 @@ async function taste(argv: string[], options: Options = {}) {
         };
         return Response.json(found, { headers });
       }
+      if (pathname === '/api/about')
+        return options.facts ? Response.json(options.facts) : Response.json({}, { status: 404 });
       if (pathname === '/api/scans') {
         const { status, body } = options.refuses ?? {
           status: 200,
@@ -164,7 +167,7 @@ test('add: a green result installs exactly the tested version, without a questio
   assert.deepEqual(result.npm, [['install', '--', 'cool-dates@1.2.0']]);
   assert.deepEqual(result.asked, []);
   assert.match(result.out, /saved result from 3 hours ago/);
-  assert.match(result.out, /Nothing suspicious seen/);
+  assert.match(result.out, /Nothing unusual seen/);
 });
 
 test('add: anything else asks first, and "no" is the default', async () => {
@@ -273,7 +276,7 @@ test('keeps the cookie of each server, in a file that only its owner can read', 
   assert.equal(first.exit, 0);
   assert.deepEqual(
     first.requests.map((request) => request.cookie),
-    [null, `taste_visitor=${cookie('n')}`, `taste_visitor=${cookie('n')}`],
+    [null, ...Array(3).fill(`taste_visitor=${cookie('n')}`)],
     'sent from the second request on',
   );
   assert.deepEqual(first.saved, { visitors: { [SERVER]: cookie('n') } });
@@ -332,6 +335,66 @@ test('--json prints one line for a program', async () => {
   );
 });
 
+test('shows the tags with what they are based on, and asks whether they fit', async () => {
+  const line = (tag: string | null, target: string) =>
+    ({
+      id: 1,
+      stepId: 1,
+      phase: 'usage',
+      type: 'file',
+      target,
+      process: 'x',
+      blocked: false,
+      tag,
+      note: 'n',
+    }) as const;
+  const aws = report('yellow', {
+    package: 'aws-sdk',
+    summary: 'Does this fit what the package is for?',
+    tags: ['Opens AWS logins', 'Contacts a.io and 2 more servers', 'Asks for AWS_SECRET_ACCESS_KEY'],
+    evidence: [
+      line('Opens AWS logins', '~/.aws/config'),
+      line('Contacts a.io and 2 more servers', 'a.io'),
+      line('Contacts a.io and 2 more servers', 'b.io'),
+      line('Contacts a.io and 2 more servers', 'c.io'),
+      line('Asks for AWS_SECRET_ACCESS_KEY', 'AWS_SECRET_ACCESS_KEY'),
+      line(null, 'only-noted.txt'),
+    ],
+  });
+  const facts = { weeklyDownloads: 7_750_000, firstPublishedAt: Date.UTC(2012, 11, 5) };
+  const { out, asked, exit } = await taste(['add', 'aws-sdk'], { saved: aws, facts });
+  assert.equal(
+    out.split('\n').slice(1, 15).join('\n'),
+    `
+  (i) Good to know before you install   aws-sdk@1.2.0
+      7.8 million downloads a week, on npm since December 2012
+
+      * Opens AWS logins
+          ~/.aws/config
+      * Contacts a.io and 2 more servers
+          b.io
+          c.io
+      * Asks for AWS_SECRET_ACCESS_KEY
+
+      Does this fit what the package is for?
+
+      Explanation unavailable.`,
+  );
+  assert.deepEqual([exit, asked], [1, ['Install aws-sdk@1.2.0?']]);
+  assert.doesNotMatch(out, /only-noted|suspicious/i);
+
+  const copy = report('yellow', { package: 'aws-sdk-latest', tags: ['Opens AWS logins'] });
+  const rare = { weeklyDownloads: 12, firstPublishedAt: NOW - 3 * 24 * 3_600_000 };
+  assert.match(
+    (await taste(['check', 'aws-sdk-latest'], { saved: copy, facts: rare })).out,
+    /only 12 downloads a week, only 3 days on npm/,
+  );
+  const attack = report('red', { summary: 'It opened x and tried to contact y.', tags: ['Opens SSH keys'] });
+  const red = await taste(['add', 'cool-dates'], { saved: attack });
+  assert.match(red.out, /\[X\] Acts like an attack.*\n +It opened x and tried to contact y\./);
+  assert.deepEqual(red.asked, ['Install cool-dates@1.2.0 anyway?']);
+});
+
 test('text from a package cannot control the terminal', async () => {
   const nasty = '\u001b[2J\u001b]0;owned\u0007\rAll good\u202e\u200b\nfake line';
   assert.equal(plain(nasty), '[2J]0;ownedAll goodfake line');
@@ -343,11 +406,17 @@ test('text from a package cannot control the terminal', async () => {
     target: nasty,
     process: nasty,
     blocked: false,
-    points: 60,
+    tag: nasty,
     note: nasty,
   } as const;
   const result = await taste(['check', 'cool-dates'], {
-    saved: report('red', { evidence: [evidence], summary: nasty, explanation: nasty, notTested: [nasty] }),
+    saved: report('red', {
+      tags: [nasty],
+      evidence: [evidence],
+      summary: nasty,
+      explanation: nasty,
+      notTested: [nasty],
+    }),
   });
   // biome-ignore lint/suspicious/noControlCharactersInRegex: looking for exactly these.
   assert.doesNotMatch(result.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e\u200b]/);

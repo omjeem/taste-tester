@@ -5,6 +5,7 @@ import { CopyLine } from '../components/copy.tsx';
 import { ScanBox } from '../components/scan-box.tsx';
 import { DemoLabel, ScanList } from '../components/scan-list.tsx';
 import { Loading, Problem } from '../components/states.tsx';
+import { Tags } from '../components/tags.tsx';
 import { lookOf, Mark, ResultTag, TONE } from '../components/verdict.tsx';
 import type { PackagePage, Preset, Presets, ScanReport } from '../lib/api.ts';
 import { startTest, useApi, useGo, useTitle } from '../lib/hooks.tsx';
@@ -24,7 +25,7 @@ export function HomePage() {
           </h1>
           <p className="max-w-prose text-xl leading-snug text-ink-soft">
             TasteTester installs and uses a package on an isolated machine that holds only fake secrets. Then
-            it shows you which files, hosts and programs the package went for.
+            it shows you which files, servers and programs the package went for.
           </p>
           <ScanBox />
           <div className="space-y-2">
@@ -57,8 +58,9 @@ export function HomePage() {
           <Course number={3} title="Use it">
             The network is cut. A language model reads the README and calls the package's functions.
           </Course>
-          <Course number={4} title="Write the bill">
-            Fixed rules score what was recorded. The language model never decides the result.
+          <Course number={4} title="Write the label">
+            Fixed rules turn what was recorded into tags, like the allergens on a menu. The language model
+            never decides the result.
           </Course>
         </ol>
       </section>
@@ -72,7 +74,7 @@ export function HomePage() {
             <Recorded name="Files">
               Every file it opens, changes or only looks for, even when the file is not there.
             </Recorded>
-            <Recorded name="Hosts">Every host it tries to reach. Blocked attempts count too.</Recorded>
+            <Recorded name="Servers">Every server it tries to reach. Blocked attempts count too.</Recorded>
             <Recorded name="Programs">Every command it starts, and anything it leaves running.</Recorded>
             <Recorded name="Variables">
               The names of the environment variables it asks for, never their values.
@@ -86,8 +88,11 @@ export function HomePage() {
           <h2 className="text-3xl">What a test cannot tell you</h2>
           <ul className="mt-5 list-disc space-y-3 pl-5">
             <li>
-              A green result means that nothing suspicious was seen. It is not a promise that the package has
-              no problems.
+              Whether something is right for you. A tag is a fact, not an accusation: an AWS library has to
+              open AWS logins, a date library does not.
+            </li>
+            <li>
+              That a package has no problems. Without tags, nothing unusual was seen. That is not a promise.
             </li>
             <li>
               A package can notice that it is being watched, or wait for a certain day, and behave well until
@@ -97,7 +102,7 @@ export function HomePage() {
               Only the functions that were called were tested. Each report lists the ones that were not.
             </li>
             <li>Tests run on Linux. A package may do something else on macOS or Windows.</li>
-            <li>Dependencies change, so a green result is only reused for 7 days.</li>
+            <li>Dependencies change, so a result with nothing unusual is only reused for 7 days.</li>
           </ul>
         </div>
       </section>
@@ -132,7 +137,7 @@ function Recorded({ name, children }: { name: string; children: ReactNode }) {
 /** The real saved result of our demo package, printed like an order ticket. */
 function DemoTicket({ scan }: { scan: ScanSummary }) {
   const { data: report } = useApi<ScanReport>(`/api/scans/${scan.id}`);
-  const lines = report?.evidence.filter((line) => line.points > 0).slice(0, 4) ?? [];
+  const lines = report?.evidence.filter((line) => line.tag).slice(0, 4) ?? [];
   return (
     <aside aria-label="Example result" className="ticket rounded-t-xl bg-plate shadow-sm lg:mt-3">
       <div className="px-6 pt-6 pb-8">
@@ -153,12 +158,9 @@ function DemoTicket({ scan }: { scan: ScanSummary }) {
         {report ? (
           <ul className="mt-5 divide-y divide-dashed divide-rim-strong border-y border-dashed border-rim-strong">
             {lines.map((line) => (
-              <li key={line.id} className="grid grid-cols-[1fr_auto] gap-x-4 py-3">
-                <div className="min-w-0">
-                  <p className="font-mono text-base font-semibold wrap-anywhere">{line.target}</p>
-                  <p className="text-base text-ink-soft">{line.note}</p>
-                </div>
-                <span className="font-mono font-semibold">+{line.points}</span>
+              <li key={line.id} className="py-3">
+                <p className="font-semibold wrap-anywhere">{line.tag}</p>
+                <p className="text-base text-ink-soft">{line.note}</p>
               </li>
             ))}
           </ul>
@@ -167,10 +169,6 @@ function DemoTicket({ scan }: { scan: ScanSummary }) {
             <Loading rows={2} label="Loading the example" />
           </div>
         )}
-        <p className="mt-4 flex items-baseline justify-between font-bold">
-          <span>Points</span>
-          <span className="font-mono text-lg">{report?.score ?? ''}</span>
-        </p>
         <p className="mt-5">
           <Link to={packagePath(scan.package, scan.version)} className="link font-semibold">
             Read the whole report
@@ -217,7 +215,10 @@ function Example({ preset }: { preset: Preset }) {
         <h3 className="font-mono text-lg wrap-anywhere">{preset.package}</h3>
         {preset.latest && <ResultTag scan={preset.latest} />}
       </div>
-      <p className="flex-1 text-ink-soft">{preset.about}</p>
+      <div className="flex-1 space-y-2.5">
+        <p className="text-ink-soft">{preset.about}</p>
+        <Tags tags={preset.latest?.tags ?? []} most={3} />
+      </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         {preset.latest && (
           <Link

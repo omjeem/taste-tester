@@ -1,15 +1,15 @@
-import { z } from 'zod';
+import { z } from './zod.ts';
 
-// Without this zod tries to build code from text, which the security policy of our pages forbids.
-z.config({ jitless: true });
-
-/** Bump this whenever scoring changes. Saved results from another version are not reused. */
-export const RULES_VERSION = 5;
+/** Bump this whenever the rules change. Saved results from another version are not reused. */
+export const RULES_VERSION = 6;
 
 export const scanStatus = z.enum(['queued', 'running', 'done', 'failed']);
 export type ScanStatus = z.infer<typeof scanStatus>;
 
-/** "not_tested" is its own answer. It is never shown as green. */
+/**
+ * The result in one word. green: nothing that a reader has to know. yellow: tags to look at, which are facts and not an
+ * accusation. red: something that only attacks do. "not_tested" is its own answer and is never shown as green.
+ */
 export const verdict = z.enum(['green', 'yellow', 'red', 'not_tested']);
 export type Verdict = z.infer<typeof verdict>;
 
@@ -36,7 +36,8 @@ export const evidence = z.object({
   /** The program that did it. */
   process: z.string(),
   blocked: z.boolean(),
-  points: z.number().int().min(0),
+  /** What this means for whoever installs the package, as in the tags of the result. Null when it is only noted. */
+  tag: z.string().nullable(),
   /** One plain sentence that says why this was recorded. */
   note: z.string(),
 });
@@ -72,6 +73,8 @@ export const scanSummary = z.object({
   verdict: verdict.nullable(),
   installVerdict: verdict.nullable(),
   usageVerdict: verdict.nullable(),
+  /** What the package does, in a few words each. The most important ones come first. */
+  tags: z.array(z.string()),
   /** One sentence, written by the rules. */
   summary: z.string().nullable(),
   /** A package we wrote to show a detection. */
@@ -85,7 +88,6 @@ export const scanReport = scanSummary.extend({
   stage,
   /** Scans ahead of this one, while it waits. */
   queuePosition: z.number().int().nullable(),
-  score: z.number().int().nullable(),
   /** Written by the language model from the evidence. Null when it was not available. */
   explanation: z.string().nullable(),
   error: z.string().nullable(),
@@ -102,18 +104,25 @@ export type ScanReport = z.infer<typeof scanReport>;
 
 /** The words used for every result, in the web app and the CLI alike. */
 export const VERDICT_TEXT: Record<Verdict, string> = {
-  green: 'Nothing suspicious seen',
-  yellow: 'Some unusual behaviour',
-  red: 'Suspicious behaviour',
+  green: 'Nothing unusual seen',
+  yellow: 'Good to know before you install',
+  red: 'Acts like an attack',
   not_tested: 'Not tested',
 };
+/** The same for lists, where there is less room. */
+export const SHORT_TEXT: Record<Verdict, string> = { ...VERDICT_TEXT, yellow: 'Good to know' };
 export const FAILED_TEXT = "Couldn't finish";
 
-export function resultText(scan: Pick<ScanSummary, 'status' | 'verdict'>): string {
+export function resultText(scan: Pick<ScanSummary, 'status' | 'verdict'>, words = VERDICT_TEXT): string {
   if (scan.status === 'queued') return 'Waiting for a test machine';
   if (scan.status === 'running') return 'Testing now';
   if (scan.status === 'failed' || !scan.verdict) return FAILED_TEXT;
-  return VERDICT_TEXT[scan.verdict];
+  return words[scan.verdict];
+}
+
+/** A test that is not finished has no result yet, but what it saw so far already has tags. */
+export function tagsOf({ tags, evidence }: Pick<ScanReport, 'tags' | 'evidence'>): string[] {
+  return tags.length > 0 ? tags : [...new Set(evidence.flatMap(({ tag }) => tag ?? []))];
 }
 
 /** What was tried, in one sentence. It never makes a sampled function sound tested. */

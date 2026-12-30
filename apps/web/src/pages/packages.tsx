@@ -1,4 +1,4 @@
-import { VERDICT_TEXT, type Verdict } from '@taste/shared';
+import { SHORT_TEXT, type Verdict } from '@taste/shared';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { ScanBox } from '../components/scan-box.tsx';
@@ -85,7 +85,7 @@ export function PackagesPage() {
               {value ? (
                 <>
                   <Mark look={value as Verdict} className="size-4" />
-                  {VERDICT_TEXT[value as Verdict]}
+                  {SHORT_TEXT[value as Verdict]}
                 </>
               ) : (
                 'All results'

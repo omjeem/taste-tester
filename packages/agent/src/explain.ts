@@ -8,7 +8,7 @@ export type ExplainInput = {
   llm: Llm | null;
   name: string;
   verdict: Verdict;
-  findings: { phase: Phase; target: string; note: string; points: number }[];
+  findings: { phase: Phase; target: string; note: string }[];
   timeoutMs: number;
   log?: (message: string) => void;
 };
@@ -23,7 +23,7 @@ export async function explain(input: ExplainInput): Promise<string | null> {
     .slice(0, 25)
     .map(
       (f) =>
-        `- ${f.phase === 'install' ? 'While installing' : 'While using it'}: ${f.note} [${f.target.slice(0, 200)}] ${f.points} points`,
+        `- ${f.phase === 'install' ? 'While installing' : 'While using it'}: ${f.note} [${f.target.slice(0, 200)}]`,
     )
     .join('\n');
   const text = [
@@ -41,8 +41,8 @@ export async function explain(input: ExplainInput): Promise<string | null> {
         timeoutMs: input.timeoutMs / 2,
       });
       const plain = explanation.replace(/\s+/g, ' ').trim();
-      if (isHonest(plain, verdict)) return plain;
-      input.log?.('An explanation was dropped because it promised too much.');
+      if (isHonest(plain, verdict) && !judges(plain, verdict)) return plain;
+      input.log?.('An explanation was dropped because it judged the package.');
     } catch (error) {
       input.log?.(`There is no explanation: ${(error as Error).message}`);
       return null;
@@ -59,5 +59,17 @@ export function isHonest(text: string, verdict: Verdict): boolean {
   return (
     verdict === 'green' ||
     !/nothing (suspicious|unusual|wrong)|no (evidence|sign|reason to worry|cause for)/i.test(text)
+  );
+}
+
+/**
+ * Whether the text says that something is fine or not fine for this package. The model cannot know that: it believed a
+ * made-up thief that called itself a login helper every time we tried.
+ */
+export function judges(text: string, verdict: Verdict): boolean {
+  if (verdict !== 'red' && /\b(suspicious|malicious|dangerous|unusual|not expected|unexpected)\b/i.test(text))
+    return true;
+  return /\b(common|normal|standard|typical|usual|ordinary|routine|expected|legitimate|intended)(ly)?\s+(\w+\s+)?(practice|behaviou?r|script|step|part|process|procedure|operation|activity|task|function|functionality|requirement|for|in|when)\b/i.test(
+    text,
   );
 }

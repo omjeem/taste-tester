@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Llm, LlmError, type Question } from '@taste/llm';
 import { checkCode, withoutFences, wrapCode } from './check-code.ts';
-import { explain, isHonest } from './explain.ts';
+import { explain, isHonest, judges } from './explain.ts';
 import { type Explored, explore, MAX_STEPS, type Subject, type UsageTools } from './index.ts';
 import { asData } from './prompt.ts';
 
@@ -240,7 +240,6 @@ test('an explanation that promises safety or contradicts the result is dropped',
         phase: 'usage' as const,
         target: '~/.ssh',
         note: 'Opened',
-        points: 60,
       })),
       timeoutMs: 20_000,
     });
@@ -259,4 +258,24 @@ test('an explanation that promises safety or contradicts the result is dropped',
   assert.equal(isHonest('Run npm install other-thing instead of this one.', 'red'), false);
   assert.equal(isHonest('Some packages contact a server for legitimate reasons.', 'red'), true);
   assert.equal(isHonest('This appears to be a legitimate library.', 'yellow'), false);
+});
+
+test('an explanation says what happened, not whether it is fine', () => {
+  for (const text of [
+    'This is a common practice for setting up files.',
+    'The package uses a standard installation script to set up esbuild.',
+    'Reading this file is expected behavior for an AWS library.',
+    'It opens the credentials, which is normal for this package.',
+    'It looks suspicious because it opens the credentials.',
+  ]) {
+    assert.equal(judges(text, 'yellow'), true, text);
+  }
+  for (const text of [
+    'When it was loaded, it opened a file where AWS login keys are kept. A program with those keys can use the account.',
+    'It ran a script while it was installed. Such a script can do anything that the person who installs it can do.',
+    'It tried to contact myip.opendns.com, which tells a program its public address.',
+  ]) {
+    assert.equal(judges(text, 'yellow'), false, text);
+  }
+  assert.equal(judges('This looks suspicious.', 'red'), false, 'for an attack that is only the truth');
 });

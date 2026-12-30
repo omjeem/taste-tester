@@ -3,6 +3,7 @@ import type { LimitName, ScanLimits, SpriteStatus, Store } from '@taste/db';
 import { parsePackageSpec, verdict } from '@taste/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { createFacts } from './facts.ts';
 import type { Guard } from './guard.ts';
 import { type LiveUpdates, streamReport } from './live.ts';
 import { PRESETS } from './presets.ts';
@@ -43,6 +44,7 @@ const PAGE_SIZE = 20;
 const newScan = z.object({ package: z.string().max(400), fresh: z.boolean().default(false) });
 const scanId = z.object({ id: z.string().regex(/^[a-z0-9]{10,20}$/) });
 const lookup = z.object({ package: z.string().max(400) });
+const onePackage = z.object({ package: z.string().max(214) });
 const oneReport = z.object({ package: z.string().max(214), version: z.string().max(100) });
 const packageList = z.object({
   query: z.string().max(214).optional(),
@@ -53,6 +55,7 @@ const packageList = z.object({
 /** Everything here is open to anyone. */
 export function addApi(app: FastifyInstance, parts: ApiParts): void {
   const { config, store, registry, worker, live, guard } = parts;
+  const factsAbout = createFacts(store, registry);
   const limits: ScanLimits = {
     ...config.dailyScans,
     perAddress: Math.max(PER_ADDRESS_A_DAY, config.dailyScans.perVisitor),
@@ -131,6 +134,14 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
     return report;
   });
 
+  /** What npm knows about a package. Only for packages that were tested here, so nobody can keep us busy with it. */
+  app.get('/api/about', async (request) => {
+    const { package: name } = onePackage.parse(request.query);
+    if (!store.knows(name))
+      throw new Refused(404, 'That package has not been tested yet.', { code: 'not_tested' });
+    return factsAbout(name);
+  });
+
   app.get('/api/scans/:id', async (request) => {
     const report = store.report(scanId.parse(request.params).id);
     if (!report) throw new Refused(404, 'There is no such test.');
@@ -176,6 +187,7 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
       const { which, retryAt } = result;
       throw new Refused(429, whyNot[which], { code: which, ...(retryAt && { retryAt }) });
     }
+    store.saveFacts(info.name, { weeklyDownloads: null, firstPublishedAt: info.firstPublishedAt });
     if (result.kind === 'created') worker.wake();
     return result;
   });

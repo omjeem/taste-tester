@@ -15,8 +15,9 @@
   --on-aubergine: #ffffff;
   --spinach: #23643a;
   --spinach-tint: #e2efe4;
+  --blueberry: #2a4d7f;
+  --blueberry-tint: #e3ebf7;
   --turmeric: #7d5200;
-  --turmeric-tint: #fbedc8;
   --paprika: #a3271a;
   --paprika-tint: #fbe3de;
   --pewter: #4d5861;
@@ -37,8 +38,9 @@
     --on-aubergine: #2a1328;
     --spinach: #8fd3a3;
     --spinach-tint: #1f3626;
+    --blueberry: #a9c6f0;
+    --blueberry-tint: #1f2d43;
     --turmeric: #f0c766;
-    --turmeric-tint: #3b2f13;
     --paprika: #f5a698;
     --paprika-tint: #43201b;
     --pewter: #b6c1c9;
@@ -60,8 +62,9 @@
   --color-on-aubergine: var(--on-aubergine);
   --color-spinach: var(--spinach);
   --color-spinach-tint: var(--spinach-tint);
+  --color-blueberry: var(--blueberry);
+  --color-blueberry-tint: var(--blueberry-tint);
   --color-turmeric: var(--turmeric);
-  --color-turmeric-tint: var(--turmeric-tint);
   --color-paprika: var(--paprika);
   --color-paprika-tint: var(--paprika-tint);
   --color-pewter: var(--pewter);

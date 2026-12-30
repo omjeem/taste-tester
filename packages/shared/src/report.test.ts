@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { coverageText, FAILED_TEXT, resultText, VERDICT_TEXT, type Verdict, worseVerdict } from './report.ts';
+import {
+  coverageText,
+  FAILED_TEXT,
+  resultText,
+  SHORT_TEXT,
+  VERDICT_TEXT,
+  type Verdict,
+  worseVerdict,
+} from './report.ts';
 
 const all: Verdict[] = ['green', 'yellow', 'red', 'not_tested'];
 
@@ -24,9 +32,11 @@ test('a failed scan never reads as a good result', () => {
   assert.equal(resultText({ status: 'done', verdict: null }), FAILED_TEXT);
 });
 
-test('the wording never promises safety', () => {
-  for (const text of [...Object.values(VERDICT_TEXT), FAILED_TEXT])
+test('the wording never promises safety, and accuses nobody without an alarm', () => {
+  for (const text of [...Object.values(VERDICT_TEXT), ...Object.values(SHORT_TEXT), FAILED_TEXT])
     assert.doesNotMatch(text, /safe|secure|verified/i);
+  assert.doesNotMatch(VERDICT_TEXT.yellow, /suspicious|unusual|warning|danger/i);
+  assert.equal(resultText({ status: 'done', verdict: 'yellow' }, SHORT_TEXT), 'Good to know');
 });
 
 test('describes coverage without overstating it', () => {

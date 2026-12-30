@@ -14,6 +14,7 @@ const info = (over: Partial<PackageInfo> = {}): PackageInfo => ({
   description: null,
   readme: null,
   publishedAt: null,
+  firstPublishedAt: null,
   installScripts: [],
   commands: [],
   demo: false,
@@ -109,17 +110,22 @@ test('evidence is linked to the step where it was seen', async () => {
     play: (command) => recording(command.name.startsWith('install') ? 'install-esbuild' : 'usage-demo'),
   });
   assert.deepEqual([report.installVerdict, report.usageVerdict, report.verdict], ['green', 'red', 'red']);
-  assert.equal(report.score, 90);
+  assert.deepEqual(report.tags, [
+    'Opens SSH keys',
+    'Contacts collector.taste-demo.invalid',
+    'Runs a script on install',
+  ]);
   const usage = report.steps.find((step) => step.phase === 'usage');
   assert.deepEqual(
-    report.evidence.map((e) => [e.phase, e.target, e.points, e.stepId === usage?.id]),
+    report.evidence.map((e) => [e.phase, e.target, e.tag, e.stepId === usage?.id]).sort(),
     [
-      ['usage', '~/.ssh/id_rsa', 60, true],
-      ['usage', 'collector.taste-demo.invalid', 30, true],
-      ['install', 'node install.js', 10, false],
+      ['install', 'node install.js', 'Runs a script on install', false],
+      ['usage', 'collector.taste-demo.invalid', 'Contacts collector.taste-demo.invalid', true],
+      ['usage', '~/.ssh/id_rsa', 'Opens SSH keys', true],
     ],
+    'every tag leads to what was recorded',
   );
-  assert.match(report.summary ?? '', /^When it was used, it opened ~\/\.ssh\/id_rsa/);
+  assert.match(report.summary ?? '', /^It opened ~\/\.ssh\/id_rsa and tried to contact/);
 });
 
 test('a scan that could not finish has no verdict, keeps its evidence and is cleaned up', async () => {
@@ -155,8 +161,8 @@ test('a scan that could not finish has no verdict, keeps its evidence and is cle
   for (const [name, options, error] of cases) {
     const { report, log, store } = await scan(options);
     assert.deepEqual(
-      [report.status, report.verdict, report.installVerdict, report.score],
-      ['failed', null, null, null],
+      [report.status, report.verdict, report.installVerdict, report.tags],
+      ['failed', null, null, []],
       name,
     );
     assert.match(report.error ?? '', error, name);

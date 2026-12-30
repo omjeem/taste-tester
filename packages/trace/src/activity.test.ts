@@ -157,6 +157,23 @@ test('links and folder changes do not hide the real place', () => {
   }
 });
 
+test('opening a file for writing is not the same as being allowed to write', () => {
+  const kind = (flags: string) =>
+    traced([`1 openat(AT_FDCWD</p>, "/x", ${flags}) = 3</x>`]).files.find((file) => file.path === '/x')?.kind;
+  assert.deepEqual(
+    [
+      'O_RDONLY|O_CLOEXEC',
+      'O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0644',
+      'O_WRONLY|O_CREAT|O_TRUNC, 0666',
+      'O_RDWR|O_CREAT|O_TRUNC, 0666',
+      'O_RDONLY|O_CREAT, 0666',
+      'O_PATH',
+      'O_RDONLY|O_DIRECTORY',
+    ].map(kind),
+    ['read', 'edit', 'write', 'write', 'write', 'check', 'list'],
+  );
+});
+
 test('threads belong to their program, children of npm belong to the package', () => {
   const activity = traced(
     [

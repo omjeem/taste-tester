@@ -21,8 +21,11 @@ export type Actor = {
   program: string | null;
 };
 
-/** check: only looked whether it exists. change: created, moved, deleted or changed its permissions. */
-export type FileUseKind = 'check' | 'list' | 'read' | 'write' | 'change';
+/**
+ * check: only looked whether it exists. edit: opened for reading and writing, which databases such as SQLite do even when
+ * they only read. change: created, moved, deleted or changed its permissions.
+ */
+export type FileUseKind = 'check' | 'list' | 'read' | 'edit' | 'write' | 'change';
 export type FileUse = { path: string; kind: FileUseKind; ok: boolean; by: Actor };
 export type Lookup = {
   /** Null when a program asked in a way that hides the name from the recording. */
@@ -41,6 +44,8 @@ export type Program = {
   argv: string[];
   /** The file that was started. */
   path: string;
+  /** Which of the system's own programs that is, or null. */
+  program: string | null;
   ok: boolean;
   by: Actor;
 };
@@ -241,7 +246,7 @@ class ActivityReader {
       // A shell looks for a program in one folder after another. Only the last word on it matters.
       const key = [process.pid, ...argv].join('\0');
       this.#programs.delete(key);
-      this.#programs.set(ok ? `${key}\0${path}` : key, { argv, path, ok, by: before });
+      this.#programs.set(ok ? `${key}\0${path}` : key, { argv, path, program, ok, by: before });
     }
     if (holdsBait(argv.join('\n'), this.#bait)) this.#baitUse('command', shorten(argv, 300), before);
     if (ok) process.image = { argv, actor };
@@ -383,18 +388,19 @@ const inFolder =
   (call) =>
     positions.flatMap((at) => useAt(call.args[at + 1], kind, annotatedPath(call.args[at])));
 
+function openedFor(flags: string): FileUseKind {
+  if (/O_(WRONLY|TRUNC|APPEND)/.test(flags)) return 'write';
+  if (flags.includes('O_RDWR')) return 'edit';
+  if (flags.includes('O_CREAT')) return 'write';
+  if (flags.includes('O_PATH')) return 'check';
+  return flags.includes('O_DIRECTORY') ? 'list' : 'read';
+}
+
 const open =
   (at: number): Reader =>
   (call) => {
     const flags = call.args[at + 1] ?? '';
-    const kind = /O_(WRONLY|RDWR|CREAT|TRUNC|APPEND)/.test(flags)
-      ? 'write'
-      : flags.includes('O_PATH')
-        ? 'check'
-        : flags.includes('O_DIRECTORY')
-          ? 'list'
-          : 'read';
-    return useAt(call.args[at], kind, at === 1 ? annotatedPath(call.args[0]) : null);
+    return useAt(call.args[at], openedFor(flags), at === 1 ? annotatedPath(call.args[0]) : null);
   };
 
 const READERS: Record<string, Reader> = {
@@ -509,8 +515,9 @@ const basename = (path: string | undefined): string => posix.basename(path ?? ''
 /** Only a full path is believed, because a program can change the folder that a shorter one starts from. */
 function systemProgram(path: string, argv: string[]): string | null {
   const name = SYSTEM_PROGRAM.exec(posix.normalize(path))?.[1] ?? null;
-  // npm is a script, so what really runs is Node.js with npm's file as its first argument.
-  return name === 'node' && NPM_SCRIPT.test(posix.normalize(argv[1] ?? '')) ? 'npm' : name;
+  // npm is a script, so what really runs is a shell or Node.js, with npm's file as its first argument.
+  const runsScripts = name === 'node' || name === 'bash' || name === 'sh';
+  return runsScripts && NPM_SCRIPT.test(posix.normalize(argv[1] ?? '')) ? 'npm' : name;
 }
 
 /** One readable line for a command, with the program's folder left out. */

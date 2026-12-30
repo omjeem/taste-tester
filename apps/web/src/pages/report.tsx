@@ -45,7 +45,7 @@ export function ReportPage() {
             Install exactly this version
           </h2>
           <p className="mt-2 mb-3">
-            The command shows this result first and asks before it installs anything unusual.
+            The command shows this result first. When there is something to know, it asks before it installs.
           </p>
           <CopyLine command={`taste add ${data.package}@${data.version}`} />
         </section>

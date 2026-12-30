@@ -1,10 +1,20 @@
-import { type Coverage, coverageText, type Evidence, resultText, type ScanReport } from '@taste/shared';
+import {
+  type Coverage,
+  coverageText,
+  type Evidence,
+  factsText,
+  type PackageFacts,
+  resultText,
+  type ScanReport,
+  tagsOf,
+} from '@taste/shared';
 
 export type Style = { color: boolean };
-type Look = 'green' | 'yellow' | 'red' | 'grey' | 'bold' | 'dim';
+type Look = 'green' | 'yellow' | 'cyan' | 'red' | 'grey' | 'bold' | 'dim';
 const CODES: Record<Look, [number, number]> = {
   green: [32, 39],
   yellow: [33, 39],
+  cyan: [36, 39],
   red: [31, 39],
   grey: [90, 39],
   bold: [1, 22],
@@ -25,12 +35,19 @@ export function paint({ color }: Style) {
     color ? `\u001b[${CODES[look][0]}m${text}\u001b[${CODES[look][1]}m` : text;
 }
 
-const LOOKS = { green: 'green', yellow: 'yellow', red: 'red', not_tested: 'grey' } as const;
+const LOOKS = { green: 'green', yellow: 'cyan', red: 'red', not_tested: 'grey' } as const;
 /** Every result starts with its own sign, so it can be told apart without colour. */
-const SIGNS = { green: '(o)', yellow: '/!\\', red: '[X]', not_tested: '( )', failed: '[-]' } as const;
-const MOST_LINES = 12;
+const SIGNS = { green: '(o)', yellow: '(i)', red: '[X]', not_tested: '( )', failed: '[-]' } as const;
+const MOST_TAGS = 10;
+const MOST_EXAMPLES = 2;
 
-export function reportLines(report: ScanReport, link: string, style: Style): string[] {
+export function reportLines(
+  report: ScanReport,
+  facts: PackageFacts,
+  link: string,
+  style: Style,
+  now: number,
+): string[] {
   const c = paint(style);
   const failed = report.status !== 'done' || !report.verdict;
   const look = failed || !report.verdict ? 'grey' : LOOKS[report.verdict];
@@ -39,19 +56,26 @@ export function reportLines(report: ScanReport, link: string, style: Style): str
     '',
     `  ${c(look, `${sign} ${c('bold', resultText(report))}`)}   ${plain(report.package)}@${plain(report.version)}`,
   ];
+  const paragraph = (text: string) => lines.push(...wrap(plain(text), 76).map((line) => `      ${line}`), '');
   if (report.demo) lines.push('      This is a demo package that we wrote.');
-  const reason = failed ? `${report.error ?? ''} There is no result.` : (report.summary ?? '');
-  lines.push(...wrap(plain(reason), 76).map((line) => `      ${line}`), '');
+  const known = factsText(facts, now).map(({ text, rare }) => (rare ? c('yellow', text) : text));
+  if (known.length > 0) lines.push(`      ${known.join(', ')}`);
 
-  const counted = report.evidence.filter((evidence) => evidence.points > 0);
-  for (const evidence of counted.slice(0, MOST_LINES)) lines.push(...evidenceLines(evidence, c));
-  if (counted.length > MOST_LINES) lines.push(`      and ${counted.length - MOST_LINES} more in the report`);
-  if (counted.length > 0) lines.push('');
+  // For tags that are only good to know, the sentence is a question about them, so it comes after them.
+  const asks = report.verdict === 'yellow';
+  if (asks) lines.push('');
+  else paragraph(failed ? `${report.error ?? ''} There is no result.` : (report.summary ?? ''));
+
+  const tags = tagsOf(report);
+  for (const tag of tags.slice(0, MOST_TAGS)) lines.push(...tagLines(tag, report.evidence, c));
+  if (tags.length > MOST_TAGS) lines.push(`      and ${tags.length - MOST_TAGS} more in the report`);
+  if (tags.length > 0) lines.push('');
+  if (asks) paragraph(report.summary ?? '');
 
   if (report.explanation) {
     lines.push(...wrap(plain(report.explanation), 76).map((line) => `      ${line}`));
     lines.push(c('dim', '      A language model wrote this. It did not decide the result.'), '');
-  } else if (counted.length > 0) {
+  } else if (tags.length > 0) {
     lines.push(c('dim', '      Explanation unavailable.'), '');
   }
   if (!failed) lines.push(`      Tested: ${tested(report, report.coverage)}`);
@@ -61,12 +85,15 @@ export function reportLines(report: ScanReport, link: string, style: Style): str
   return lines;
 }
 
-function evidenceLines(evidence: Evidence, c: ReturnType<typeof paint>): string[] {
-  const when = evidence.phase === 'install' ? 'installing' : 'using';
-  const points = `+${evidence.points}`.padStart(5);
+/** A tag, and below it what it is based on, unless the tag already says it all. */
+function tagLines(tag: string, evidence: Evidence[], c: ReturnType<typeof paint>): string[] {
+  const seen = [...new Set(evidence.filter((line) => line.tag === tag).map(({ target }) => target))];
+  const examples = seen.filter((target) => !tag.includes(target));
+  const more = examples.length - MOST_EXAMPLES;
   return [
-    `${c('bold', points)} ${plain(evidence.note)} ${c('dim', `(${when})`)}`,
-    `      ${plain(evidence.target).slice(0, 200)}`,
+    `      * ${c('bold', plain(tag))}`,
+    ...examples.slice(0, MOST_EXAMPLES).map((target) => `          ${plain(target).slice(0, 200)}`),
+    ...(more > 0 ? [c('dim', `          and ${more} more`)] : []),
   ];
 }
 

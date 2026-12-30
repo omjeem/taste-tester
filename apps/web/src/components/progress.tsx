@@ -6,7 +6,7 @@ const STAGES: { stage: Stage; text: string }[] = [
   { stage: 'resetting', text: 'Reset it to a clean copy' },
   { stage: 'installing', text: 'Install the package' },
   { stage: 'using', text: 'Cut the network and use it' },
-  { stage: 'reviewing', text: 'Score what was recorded' },
+  { stage: 'reviewing', text: 'Write down what it did' },
 ];
 
 /** Where a running test is. Screen readers hear each new stage. */
