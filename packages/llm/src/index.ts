@@ -53,9 +53,12 @@ export function createLlm(settings: LlmSettings, tools: Tools = {}): Llm {
 
   return {
     async check() {
+      // Counting tokens is free, and the connector passes it on. It does not when a model is only looked up.
+      const body = JSON.stringify({ contents: [{ parts: [{ text: 'x' }] }] });
       let response: Response;
       try {
-        response = await send(model, { headers, signal: AbortSignal.timeout(15_000) });
+        const signal = AbortSignal.timeout(15_000);
+        response = await send(`${model}:countTokens`, { method: 'POST', headers, body, signal });
       } catch (error) {
         throw new LlmError('unavailable', `The language model did not answer (${(error as Error).name}).`);
       }

@@ -76,6 +76,27 @@ test('waits longer each time when the service is busy, then gives up', async () 
   await assert.rejects(llm(DIRECT, [new TypeError('network')]).client.ask(question), code('unavailable'));
 });
 
+test('the check at startup works directly and through the connector', async () => {
+  // The connector passes on only a few addresses. Asking for one model by its name is not among them.
+  const passedOn = /\/v1beta\/models\/[\w.-]+:(generateContent|countTokens)$/;
+  const gateway = (models: string[]) =>
+    createLlm(CONNECTOR, {
+      fetch: async (url, init) => {
+        if (init?.method !== 'POST' || !passedOn.test(String(url)))
+          return Response.json({ error: 'endpoint is not supported' }, { status: 403 });
+        const known = models.some((model) => String(url).includes(`/${model}:`));
+        return known ? Response.json({ totalTokens: 1 }) : Response.json({}, { status: 404 });
+      },
+    });
+  await gateway(['some-model']).check();
+  await assert.rejects(gateway(['another-model']).check(), code('no_such_model'));
+
+  const { client, requests } = llm(DIRECT, [[200, { totalTokens: 1 }]]);
+  await client.check();
+  assert.equal(requests[0]?.headers.get('x-goog-api-key'), 'the-key');
+  await assert.rejects(llm(DIRECT, [new Error('offline')]).client.check(), code('unavailable'));
+});
+
 test('stops at once for a wrong model or a refused key, without repeating the key', async () => {
   for (const [status, wanted] of [
     [404, 'no_such_model'],
