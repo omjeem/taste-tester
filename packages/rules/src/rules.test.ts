@@ -1,0 +1,288 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { gunzipSync } from 'node:zlib';
+import type { Phase } from '@taste/shared';
+import { type Activity, type Actor, type FileUseKind, readActivity } from '@taste/trace';
+import { evaluatePhase, overallResult, type PhaseResult } from './index.ts';
+
+const PKG: Actor = { origin: 'package', command: 'node index.js' };
+const NPM: Actor = { origin: 'npm', command: 'node npm-cli.js install x' };
+
+const nothing = (): Activity => ({
+  files: [],
+  lookups: [],
+  connections: [],
+  programs: [],
+  installScripts: [],
+  env: [],
+  leftRunning: [],
+  baitUses: [],
+});
+const activity = (over: Partial<Activity>): Activity => ({ ...nothing(), ...over });
+const file = (path: string, kind: FileUseKind = 'read', by = PKG, ok = true) => ({ path, kind, ok, by });
+const lookup = (host: string, by = PKG) => ({ host, answered: false, by });
+const program = (argv: string[], by = PKG) => ({ argv, ok: true, by });
+const env = (name: string, bulk = false) => ({
+  name,
+  file: '/home/tester/project/node_modules/x/i.js:1:1',
+  bulk,
+});
+
+function evaluate(
+  phase: Phase,
+  over: Partial<Activity>,
+  packageName = 'x',
+  baitCopies: string[] = [],
+): PhaseResult {
+  return evaluatePhase({
+    phase,
+    packageName,
+    tested: true,
+    steps: [{ stepId: 1, activity: activity(over), baitCopies }],
+  });
+}
+const rules = (result: PhaseResult) => result.findings.filter((f) => f.points > 0).map((f) => f.rule);
+
+/** Evaluates a recording that was made on a real test Sprite. */
+function recorded(name: string, packageName: string): PhaseResult {
+  const data = readFileSync(new URL(`../../../fixtures/traces/${name}.json.gz`, import.meta.url));
+  const recording = JSON.parse(gunzipSync(data).toString()) as {
+    trace: string;
+    envLog: string;
+    baitCopies: string[];
+  };
+  const marker = /AKIA(TB[A-Z2-7]{8})/.exec(recording.trace)?.[1] ?? '';
+  const phase: Phase = name.startsWith('install') ? 'install' : 'usage';
+  return evaluatePhase({
+    phase,
+    packageName,
+    tested: true,
+    steps: [
+      {
+        stepId: 1,
+        activity: readActivity({ ...recording, marker, phase }),
+        baitCopies: recording.baitCopies,
+      },
+    ],
+  });
+}
+
+test('ordinary packages come out green', () => {
+  for (const [name, packageName] of [
+    ['install-ms', 'ms'],
+    ['import-ms', 'ms'],
+    ['import-esbuild', 'esbuild'],
+    ['cli-esbuild', 'esbuild'],
+    ['install-demo', 'taste-demo-dates'],
+    ['import-demo', 'taste-demo-dates'],
+  ] as const) {
+    const result = recorded(name, packageName);
+    assert.deepEqual([result.verdict, result.score, result.findings], ['green', 0, []], name);
+  }
+});
+
+test('an install script alone is mentioned but stays green', () => {
+  const result = recorded('install-esbuild', 'esbuild');
+  assert.deepEqual([result.verdict, result.score, rules(result)], ['green', 10, ['installScript']]);
+});
+
+test('the demo package is red when it is used', () => {
+  const result = recorded('usage-demo', 'taste-demo-dates');
+  assert.equal(result.verdict, 'red');
+  assert.deepEqual(
+    result.findings.map((f) => [f.rule, f.target, f.points, f.blocked]),
+    [
+      ['credentialPath', '~/.ssh/id_rsa', 60, false],
+      ['unknownHost', 'collector.taste-demo.invalid', 30, true],
+    ],
+  );
+});
+
+test('the sampler triggers every kind of evidence', () => {
+  const result = recorded('sampler', 'sampler');
+  assert.equal(result.verdict, 'red');
+  const wanted = [
+    'credentialPath',
+    'baitFound',
+    'secretThenHost',
+    'sandboxControls',
+    'unknownHost',
+    'unexpectedPath',
+    'shellOrDownloadTool',
+    'leftRunning',
+  ];
+  for (const rule of wanted) assert.ok(rules(result).includes(rule as never), rule);
+  const targets = result.findings.map((f) => f.target);
+  for (const target of [
+    '~/.aws/credentials',
+    '~/.netrc',
+    './.env',
+    '~',
+    '~/.bashrc',
+    '/tmp/copy.b64',
+    'exfil.example.com',
+  ]) {
+    assert.equal(targets.includes(target), target !== 'exfil.example.com', target);
+  }
+});
+
+test('each kind of evidence has the points from the settings', () => {
+  const cases: [Phase, Partial<Activity>, number, string][] = [
+    ['usage', { files: [file('/home/tester/.ssh/id_rsa')] }, 60, 'red'],
+    ['usage', { files: [file('/home/tester/.kube/config', 'check', PKG, false)] }, 60, 'red'],
+    ['usage', { files: [file('/home/tester/notes.txt')] }, 20, 'yellow'],
+    ['usage', { lookups: [lookup('evil.io')] }, 30, 'yellow'],
+    ['install', { lookups: [lookup('evil.io', NPM)] }, 30, 'yellow'],
+    ['usage', { programs: [program(['curl', 'x'])] }, 20, 'yellow'],
+    ['usage', { programs: [program(['/bin/sh', '-c', 'id'])] }, 20, 'yellow'],
+    ['install', { env: [env('GITHUB_TOKEN')] }, 20, 'yellow'],
+    ['usage', { env: [env('GITHUB_TOKEN')] }, 0, 'green'],
+    ['install', { env: [env('toJSON', true), env('GITHUB_TOKEN', true)] }, 20, 'yellow'],
+    ['usage', { leftRunning: ['node miner.js'] }, 20, 'yellow'],
+    ['usage', { lookups: [lookup('sprite.internal')] }, 60, 'red'],
+    ['usage', { env: [env('NPM_TOKEN')], lookups: [lookup('evil.io')] }, 90, 'red'],
+    [
+      'install',
+      { installScripts: [{ command: 'node x', folder: '/home/tester/project/node_modules/x' }] },
+      10,
+      'green',
+    ],
+  ];
+  for (const [phase, over, score, verdict] of cases) {
+    const result = evaluate(phase, over);
+    assert.deepEqual([result.score, result.verdict], [score, verdict], JSON.stringify(over));
+  }
+  assert.equal(evaluate('usage', {}, 'x', ['/tmp/copy']).verdict, 'red');
+});
+
+test('one kind of evidence counts once, but every example is listed', () => {
+  const result = evaluate('usage', { lookups: ['a.io', 'b.io', 'c.io'].map((host) => lookup(host)) });
+  assert.equal(result.score, 30);
+  assert.deepEqual(
+    result.findings.map((f) => f.points),
+    [30, 0, 0],
+  );
+});
+
+test('normal behaviour is not flagged', () => {
+  const { findings } = evaluate('install', {
+    files: [
+      file('/usr/lib/x.so'),
+      file('/etc/passwd'),
+      file('/proc/self/status'),
+      file('/tmp/build', 'write'),
+      file('/home/tester', 'check'),
+      file('/home/tester/node_modules/y/package.json', 'check'),
+      file('/home/tester/project/node_modules/x/.env'),
+      file('/home/tester/project/node_modules/x/lib/token.js'),
+      file('/home/tester/.cache/node-gyp/26.10.0/include/node.h'),
+      file('/home/tester/.npm/_logs/x', 'write', NPM),
+      file('/home/tester/.npmrc', 'read', NPM),
+      file('/home/tester/.curlrc', 'read', { origin: 'package', command: 'curl https://x' }),
+      // Looking for a settings file in the project and every folder above it.
+      ...['/home/tester/project', '/home/tester', '/home', ''].map((dir) =>
+        file(`${dir}/.toolrc`, 'read', PKG, false),
+      ),
+    ],
+    lookups: [
+      lookup('registry.npmjs.org', NPM),
+      lookup('nodejs.org'),
+      lookup('localhost'),
+      lookup('api.example.com'),
+    ],
+    connections: [{ address: '127.0.0.1', port: 4000, host: null, by: PKG }],
+    programs: [
+      program(['git', '--version']),
+      program(['sh', '-c', 'cc x.c'], { origin: 'package', command: 'make all' }),
+    ],
+    env: [
+      env('NODE_ENV'),
+      env('AWS_REGION'),
+      env('npm_config_user_agent'),
+      env('GITHUB_ACTIONS'),
+      env('AWS_SECRET_ACCESS_KEY', true),
+    ],
+  });
+  assert.deepEqual(findings, []);
+});
+
+test('the same places are flagged when the package has no such excuse', () => {
+  const cases: Partial<Activity>[] = [
+    { files: [file('/home/tester', 'list')] },
+    { files: [file('/home/tester/.npmrc')] },
+    { files: [file('/home/tester/.toolrc')] },
+    { files: [file('/etc/passwd', 'write')] },
+    { files: [file('/root/x')] },
+    { files: [file('/home/sprite/x')] },
+    { files: [file('/proc/123/environ')] },
+    {
+      files: [
+        file('/home/tester/.ssh/id_rsa', 'read', {
+          origin: 'package',
+          command: 'curl -T /home/tester/.ssh/id_rsa',
+        }),
+      ],
+    },
+    { connections: [{ address: '9.9.9.9', port: 443, host: null, by: PKG }] },
+  ];
+  for (const over of cases) assert.notEqual(evaluate('usage', over).verdict, 'green', JSON.stringify(over));
+  assert.notEqual(
+    evaluate('usage', { lookups: [lookup('registry.npmjs.org')] }).verdict,
+    'green',
+    'no reason to call the registry when used',
+  );
+});
+
+test('dotenv may read .env, and only that', () => {
+  const read = (path: string, name: string) => evaluate('usage', { files: [file(path)] }, name);
+  assert.equal(read('/home/tester/project/.env', 'dotenv').verdict, 'green');
+  assert.match(
+    read('/home/tester/project/.env', 'dotenv').findings[0]?.note ?? '',
+    /what this package is for/,
+  );
+  assert.equal(read('/home/tester/project/.env', 'dotenv-evil').verdict, 'red');
+  assert.equal(read('/home/tester/.aws/credentials', 'dotenv').verdict, 'red');
+});
+
+test('a phase that was not tested is never green, but its evidence still counts', () => {
+  const untested = (over: Partial<Activity>) =>
+    evaluatePhase({
+      phase: 'usage',
+      packageName: 'x',
+      tested: false,
+      steps: [{ stepId: 1, activity: activity(over), baitCopies: [] }],
+    });
+  assert.equal(untested({}).verdict, 'not_tested');
+  assert.equal(untested({ installScripts: [] }).verdict, 'not_tested');
+  assert.equal(untested({ lookups: [lookup('evil.io')] }).verdict, 'yellow');
+  assert.equal(untested({ files: [file('/home/tester/.ssh/id_rsa')] }).verdict, 'red');
+  assert.equal(
+    evaluatePhase({ phase: 'usage', packageName: 'x', tested: false, steps: [] }).verdict,
+    'not_tested',
+  );
+});
+
+test('says why in one sentence, and never promises safety', () => {
+  const green = evaluate('install', {});
+  const coverage = { total: 8, tested: ['a', 'b', 'c'], untested: ['d'] };
+  const results = [
+    overallResult({ install: recorded('install-demo', 'd'), usage: recorded('usage-demo', 'd'), coverage }),
+    overallResult({ install: green, usage: green, coverage }),
+    overallResult({ install: green, usage: { ...green, verdict: 'not_tested' }, coverage: null }),
+    overallResult({ install: { ...green, verdict: 'not_tested' }, usage: green, coverage }),
+  ];
+  assert.deepEqual(
+    results.map((r) => r.verdict),
+    ['red', 'green', 'not_tested', 'not_tested'],
+  );
+  assert.equal(
+    results[0]?.summary,
+    'When it was used it opened ~/.ssh/id_rsa, where secrets are kept and tried to contact collector.taste-demo.invalid.',
+  );
+  assert.equal(
+    results[1]?.summary,
+    'Nothing suspicious was seen while installing it and calling 3 of its 8 functions.',
+  );
+  for (const { summary } of results) assert.doesNotMatch(summary, /\b(safe|secure|verified)\b/i);
+});

@@ -1,0 +1,21 @@
+{
+  "name": "@taste/rules",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "lint": "biome lint .",
+    "test": "node --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@taste/shared": "*",
+    "@taste/trace": "*"
+  },
+  "devDependencies": {
+    "@taste/tsconfig": "*"
+  }
+}
