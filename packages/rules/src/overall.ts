@@ -58,9 +58,11 @@ function summarise(
   if (parts.length > 0) return parts.join(' ');
 
   if (verdict === 'green') {
-    const used = coverage !== null && coverage.tested.length + coverage.sampled.length > 0;
-    const how = used ? 'installing and using it' : 'installing and loading it';
-    return `Nothing suspicious was seen while ${how}.${coverage ? ` ${coverageText(coverage)}` : ''}`;
+    // Without coverage it could not be loaded, so all we did was run the command that it adds.
+    if (!coverage)
+      return 'Nothing suspicious was seen while installing it and running its command with --help. The rest of it was not tested.';
+    const used = coverage.tested.length + coverage.sampled.length > 0;
+    return `Nothing suspicious was seen while installing and ${used ? 'using' : 'loading'} it. ${coverageText(coverage)}`;
   }
   if (install.verdict === 'not_tested')
     return 'Its install script did not run, so the install was not really tested.';

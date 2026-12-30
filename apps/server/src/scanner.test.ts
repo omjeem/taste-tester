@@ -202,6 +202,8 @@ test('a package that cannot be loaded makes its use "not tested", never green', 
     ['install', 'run_import', 'run_cli'],
   );
   assert.equal(withCommand.report.usageVerdict, 'green', 'its command could be tested instead');
+  assert.doesNotMatch(withCommand.report.summary ?? '', /loading/, 'loading it is exactly what did not work');
+  assert.match(withCommand.report.notTested.join(), /only its command was tried/);
 });
 
 test('a Sprite that cannot be reset is not used again', async () => {

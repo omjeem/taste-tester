@@ -72,7 +72,9 @@ function evidenceLines(evidence: Evidence, c: ReturnType<typeof paint>): string[
 
 function tested(report: ScanReport, coverage: Coverage | null): string {
   const parts = [report.installVerdict === 'not_tested' ? 'not the install' : 'the install'];
-  if (report.usageVerdict !== 'not_tested') parts.push('loading it');
+  if (coverage) parts.push('loading it');
+  if (report.steps.some((step) => step.tool === 'run_cli' && step.exitCode === 0))
+    parts.push('its command with --help');
   return `${parts.join(', ')}. ${coverage ? coverageText(coverage) : ''}`.trim();
 }
 

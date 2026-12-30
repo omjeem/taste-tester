@@ -353,6 +353,40 @@ test('text from a package cannot control the terminal', async () => {
   assert.doesNotMatch(result.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e\u200b]/);
 });
 
+test('"Tested" only lists what was really done', async () => {
+  const step = {
+    id: 1,
+    phase: 'usage',
+    script: null,
+    timedOut: false,
+    durationMs: 5,
+    reason: 'Try it.',
+  } as const;
+  const said = async (over: Partial<ScanReport>) => {
+    const { out } = await taste(['check', 'cool-dates'], { saved: report('green', over) });
+    return out
+      .split('\n')
+      .find((line) => line.includes('Tested:'))
+      ?.trim();
+  };
+  const loaded = { ...step, tool: 'run_import', exitCode: 0 } as const;
+  const command = { ...step, tool: 'run_cli', exitCode: 0 } as const;
+  const functions = { total: 1, tested: ['a'], sampled: [], untested: [] };
+  assert.equal(
+    await said({ steps: [loaded], coverage: functions }),
+    'Tested: the install, loading it. Its only function was tested.',
+  );
+  assert.equal(
+    await said({ steps: [{ ...loaded, exitCode: 1 }, command] }),
+    'Tested: the install, its command with --help.',
+    'it could not be loaded',
+  );
+  assert.equal(
+    await said({ usageVerdict: 'not_tested', steps: [{ ...command, exitCode: 1 }] }),
+    'Tested: the install.',
+  );
+});
+
 test('bad names, commands and servers are refused before anything is sent', async () => {
   for (const argv of [
     ['check'],

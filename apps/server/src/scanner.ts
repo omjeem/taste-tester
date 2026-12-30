@@ -250,7 +250,9 @@ export class Scanner {
 
   #describeGaps(run: Run, coverage: Coverage | null, tested: boolean): void {
     if (!tested) run.notTested.push('It could not be loaded or started here, so using it was not tested.');
-    else if (coverage && coverage.untested.length > 0) {
+    else if (!coverage)
+      run.notTested.push('It could not be loaded as a library, so only its command was tried, with --help.');
+    else if (coverage.untested.length > 0) {
       const some = coverage.untested.slice(0, 10).join(', ');
       const more = coverage.untested.length > 10 ? ` and ${coverage.untested.length - 10} more` : '';
       run.notTested.push(`These functions were never called: ${some}${more}.`);

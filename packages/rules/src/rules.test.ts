@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import type { Phase } from '@taste/shared';
+import type { Coverage, Phase } from '@taste/shared';
 import { type Activity, type Actor, type FileUseKind, readActivity } from '@taste/trace';
 import { evaluatePhase, overallResult, type PhaseResult } from './index.ts';
 
@@ -394,4 +394,19 @@ test('says why in one sentence, and never promises safety', () => {
     'Nothing suspicious was seen while installing and using it. 3 of its 4 functions tested.',
   );
   for (const { summary } of results) assert.doesNotMatch(summary, /\b(safe|secure|verified)\b/i);
+});
+
+test('a green sentence only names what was really done', () => {
+  const green = evaluate('install', {});
+  const said = (coverage: Coverage | null) =>
+    overallResult({ install: green, usage: green, coverage }).summary;
+  assert.equal(
+    said({ total: 0, tested: [], sampled: [], untested: [] }),
+    'Nothing suspicious was seen while installing and loading it. It offers no functions to call.',
+  );
+  assert.equal(
+    said(null),
+    'Nothing suspicious was seen while installing it and running its command with --help. The rest of it was not tested.',
+    'without coverage it could not be loaded, and only its command ran',
+  );
 });
