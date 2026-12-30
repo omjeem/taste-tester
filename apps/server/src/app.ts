@@ -4,7 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import type { Config } from '@taste/config';
 import type { Store } from '@taste/db';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { addApi } from './api.ts';
 import { addAuth } from './auth.ts';
 import type { LiveUpdates } from './live.ts';
@@ -21,6 +21,8 @@ export type AppParts = {
   workos: Workos | null;
   /** Folder with the built web app. */
   web?: string;
+  /** Where the log goes instead of the terminal. For tests. */
+  logTo?: { write(line: string): void };
 };
 
 const PACKED_COMMAND = fileURLToPath(new URL('../../cli/dist/cli.tgz', import.meta.url));
@@ -37,8 +39,14 @@ const HEADERS = {
 export async function buildApp(parts: AppParts): Promise<FastifyInstance> {
   const { config, store } = parts;
   const app = Fastify({
-    // Requests are logged without headers, so tokens and cookies never reach the log.
-    logger: config.production ? { level: 'info' } : { level: 'warn' },
+    logger: {
+      level: config.production ? 'info' : 'warn',
+      // Only the path of a request. The rest can hold a login code, a token or a visitor's address.
+      serializers: {
+        req: ({ method, url }: FastifyRequest) => ({ method, path: url.split('?')[0] }),
+      },
+      ...(parts.logTo && { stream: parts.logTo }),
+    },
     // Believe only the address that the proxy in front of us added. Visitors can write the rest themselves.
     trustProxy: config.production ? (_address: string, hop: number) => hop === 0 : false,
     bodyLimit: 64 * 1024,

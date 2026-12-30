@@ -40,7 +40,7 @@ const people: Record<string, { email: string; email_verified: boolean }> = {
   user_fake_admin: { email: 'admin@example.com', email_verified: false },
 };
 
-async function setup(options: { env?: Record<string, string>; login?: boolean } = {}) {
+async function setup(options: { env?: Record<string, string>; log?: string[] } = {}) {
   const config = parseConfig({
     NODE_ENV: 'production',
     PUBLIC_BASE_URL: SITE,
@@ -97,7 +97,8 @@ async function setup(options: { env?: Record<string, string>; login?: boolean } 
   const repaired: string[] = [];
   const live = new LiveUpdates();
   const worker = { wake: () => void woken++, repair: async (name: string) => void repaired.push(name) };
-  const app = await buildApp({ config, store, registry, worker, live, workos, web: '/nowhere' });
+  const logTo = { write: (line: string) => void options.log?.push(line) };
+  const app = await buildApp({ config, store, registry, worker, live, workos, web: '/nowhere', logTo });
 
   const cookies = (response: { cookies: { name: string; value: string }[] }) =>
     Object.fromEntries(response.cookies.filter((c) => c.value).map((c) => [c.name, c.value]));
@@ -162,6 +163,19 @@ test('browser login: hosted page, checked state, HTTP-only cookie', async () => 
 
   const me = (await app.inject({ url: '/api/me', cookies: session })).json();
   assert.deepEqual(me.user, { email: 'dev@example.com', name: null, admin: false });
+});
+
+test('the log never holds a login code, a cookie or a token', async () => {
+  const lines: string[] = [];
+  const { app, signIn } = await setup({ log: lines });
+  const { session } = await signIn();
+  const bearer = await token();
+  await app.inject({ url: '/api/me?note=private', headers: { authorization: `Bearer ${bearer}` } });
+  const log = lines.join('');
+  assert.match(log, /"path":"\/auth\/callback"/);
+  assert.match(log, /"path":"\/api\/me"/);
+  for (const secret of ['good', 'state', 'private', 'remoteAddress', session.taste_session ?? '-', bearer])
+    assert.ok(!log.includes(secret), secret.slice(0, 20));
 });
 
 test('a callback with a missing, wrong or reused state signs nobody in', async () => {
