@@ -11,11 +11,13 @@
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
     "typecheck": "tsc -p .",
     "lint": "biome lint .",
-    "test": "node --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\""
+    "test": "node --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\"",
+    "prepare-sandbox": "node --disable-warning=ExperimentalWarning src/prepare-sandbox.ts"
   },
   "dependencies": {
     "@taste/config": "*",
     "@taste/db": "*",
+    "@taste/sandbox": "*",
     "@taste/shared": "*",
     "fastify": "^5.12.10"
   },

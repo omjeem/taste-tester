@@ -18,7 +18,8 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "format": "biome format --write .",
-    "start": "npm run start --workspace @taste/server"
+    "start": "npm run start --workspace @taste/server",
+    "sandbox:prepare": "npm run prepare-sandbox --workspace @taste/server --"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
