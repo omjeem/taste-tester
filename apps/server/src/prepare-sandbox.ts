@@ -20,7 +20,9 @@ try {
     console.log(`Preparing ${name}`);
     const checkpoint = await sandbox.prepare(name, (line) => console.log(line));
     store.setCleanCheckpoint(name, checkpoint);
-    console.log(`${name} is ready. Clean checkpoint: ${checkpoint} (${Math.round((Date.now() - started) / 1000)}s)`);
+    console.log(
+      `${name} is ready. Clean checkpoint: ${checkpoint} (${Math.round((Date.now() - started) / 1000)}s)`,
+    );
   }
   store.close();
 } catch (error) {

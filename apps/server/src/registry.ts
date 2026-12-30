@@ -1,0 +1,140 @@
+import { readFileSync } from 'node:fs';
+import { isExactVersion, type PackageSpec } from '@taste/shared';
+import semver from 'semver';
+
+export type PackageInfo = {
+  name: string;
+  version: string;
+  description: string | null;
+  readme: string | null;
+  publishedAt: number | null;
+  /** Commands that npm runs during an install, as the package declares them. */
+  installScripts: string[];
+  /** Commands that the package adds. */
+  commands: string[];
+  /** A package that we wrote and that is not on npm. */
+  demo: boolean;
+};
+
+export class RegistryError extends Error {
+  readonly code: 'not_found' | 'unavailable';
+
+  constructor(code: 'not_found' | 'unavailable', message: string) {
+    super(message);
+    this.name = 'RegistryError';
+    this.code = code;
+  }
+}
+
+export interface Registry {
+  /** Finds the exact version that a name, range or tag stands for. */
+  find(spec: PackageSpec): Promise<PackageInfo>;
+}
+
+const REGISTRY = 'https://registry.npmjs.org';
+const LARGEST_ANSWER = 60 * 1024 * 1024;
+
+type Manifest = {
+  name?: string;
+  version?: string;
+  description?: unknown;
+  scripts?: Record<string, unknown>;
+  bin?: string | Record<string, unknown>;
+  gypfile?: boolean;
+  readme?: unknown;
+};
+type Packument = {
+  versions?: Record<string, Manifest>;
+  'dist-tags'?: Record<string, string>;
+  time?: Record<string, string>;
+  readme?: unknown;
+};
+
+export const DEMO_FOLDER = new URL('../../../fixtures/demo-package/', import.meta.url);
+export const DEMO_FILES = ['package.json', 'index.js', 'README.md'];
+const demoManifest = JSON.parse(readFileSync(new URL('package.json', DEMO_FOLDER), 'utf8')) as Manifest;
+export const DEMO_NAME = String(demoManifest.name);
+
+export function createRegistry(fetcher: typeof fetch = fetch): Registry {
+  return {
+    async find({ name, wanted }) {
+      if (name === DEMO_NAME) {
+        const readme = readFileSync(new URL('README.md', DEMO_FOLDER), 'utf8');
+        return { ...describe(demoManifest, name), readme, demo: true };
+      }
+
+      // The full document has the README and the dates, but can be tens of megabytes for a popular package.
+      const document = await load<Packument>(fetcher, name);
+      const versions = document.versions ?? {};
+      const version = choose(wanted, versions, document['dist-tags'] ?? {});
+      const manifest = version ? versions[version] : undefined;
+      if (!version || !manifest) {
+        throw new RegistryError('not_found', `${name} has no version that matches "${wanted}".`);
+      }
+      const published = Date.parse(document.time?.[version] ?? '');
+      return {
+        ...describe({ ...manifest, version }, name),
+        readme: text(manifest.readme) ?? text(document.readme),
+        publishedAt: Number.isNaN(published) ? null : published,
+      };
+    },
+  };
+}
+
+async function load<T>(fetcher: typeof fetch, name: string): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetcher(`${REGISTRY}/${name.replace('/', '%2F')}`, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new RegistryError('unavailable', 'The npm registry did not answer. Try again in a moment.');
+  }
+  if (response.status === 404)
+    throw new RegistryError('not_found', `${name} is not on the public npm registry.`);
+  if (!response.ok || Number(response.headers.get('content-length')) > LARGEST_ANSWER) {
+    throw new RegistryError('unavailable', `The npm registry could not give details of ${name}.`);
+  }
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new RegistryError('unavailable', `The npm registry sent an unreadable answer for ${name}.`);
+  }
+}
+
+function choose(
+  wanted: string,
+  versions: Record<string, Manifest>,
+  tags: Record<string, string>,
+): string | null {
+  if (isExactVersion(wanted)) return Object.hasOwn(versions, wanted) ? wanted : null;
+  if (Object.hasOwn(tags, wanted)) return tags[wanted] ?? null;
+  // The same rule npm uses: "latest" wins when it fits the range.
+  const latest = tags.latest;
+  if (latest && semver.validRange(wanted) && semver.satisfies(latest, wanted)) return latest;
+  return semver.maxSatisfying(Object.keys(versions), wanted);
+}
+
+function describe(manifest: Manifest, name: string): PackageInfo {
+  const scripts = manifest.scripts ?? {};
+  const installScripts = ['preinstall', 'install', 'postinstall']
+    .map((key) => text(scripts[key]))
+    .filter((script) => script !== null);
+  // npm builds native code by itself when there is a build file and no install script.
+  if (manifest.gypfile && !scripts.install && !scripts.preinstall) installScripts.push('node-gyp rebuild');
+  const commands =
+    typeof manifest.bin === 'string' ? [name.split('/').at(-1) ?? name] : Object.keys(manifest.bin ?? {});
+  return {
+    name,
+    version: String(manifest.version),
+    description: text(manifest.description),
+    readme: null,
+    publishedAt: null,
+    installScripts,
+    commands,
+    demo: false,
+  };
+}
+
+const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value : null);
