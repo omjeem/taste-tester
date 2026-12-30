@@ -32,17 +32,20 @@ export async function explain(input: ExplainInput): Promise<string | null> {
     asData('findings', list, 6000),
   ].join('\n\n');
 
+  let problem = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const { explanation } = await llm.ask({
         instructions: EXPLAIN_INSTRUCTIONS,
-        text,
+        text: text + problem,
         answer: shape,
         timeoutMs: input.timeoutMs / 2,
       });
       const plain = explanation.replace(/\s+/g, ' ').trim();
       if (isHonest(plain, verdict) && !judges(plain, verdict)) return plain;
       input.log?.('An explanation was dropped because it judged the package.');
+      problem =
+        '\n\nYour last answer was not used, because it judged the package. Only say what the package did.';
     } catch (error) {
       input.log?.(`There is no explanation: ${(error as Error).message}`);
       return null;
@@ -69,7 +72,7 @@ export function isHonest(text: string, verdict: Verdict): boolean {
 export function judges(text: string, verdict: Verdict): boolean {
   if (verdict !== 'red' && /\b(suspicious|malicious|dangerous|unusual|not expected|unexpected)\b/i.test(text))
     return true;
-  return /\b(common|normal|standard|typical|usual|ordinary|routine|expected|legitimate|intended)(ly)?\s+(\w+\s+)?(practice|behaviou?r|script|step|part|process|procedure|operation|activity|task|function|functionality|requirement|for|in|when)\b/i.test(
+  return /\b(common|normal|standard|typical|usual|ordinary|routine|expected|legitimate|intended)\s+(\w+\s+)?(practice|behaviou?r|script|step|part|process|procedure|operation|activity|task|function|functionality|requirement|for|in|when)\b/i.test(
     text,
   );
 }

@@ -274,8 +274,23 @@ test('an explanation says what happened, not whether it is fine', () => {
     'When it was loaded, it opened a file where AWS login keys are kept. A program with those keys can use the account.',
     'It ran a script while it was installed. Such a script can do anything that the person who installs it can do.',
     'It tried to contact myip.opendns.com, which tells a program its public address.',
+    'It requested an environment variable typically used for secrets, and ran a shell command.',
   ]) {
     assert.equal(judges(text, 'yellow'), false, text);
   }
   assert.equal(judges('This looks suspicious.', 'red'), false, 'for an attack that is only the truth');
+});
+
+test('the second try is told what was wrong with the first', async () => {
+  const { llm, asked } = model([
+    { explanation: 'This is a common practice for such packages.' },
+    { explanation: 'It asked for a variable that holds a login.' },
+  ]);
+  const findings = [{ phase: 'usage' as const, target: 'X_TOKEN', note: 'Asked for it.' }];
+  const said = await explain({ llm, name: 'x', verdict: 'yellow', findings, timeoutMs: 20_000 });
+  assert.equal(said, 'It asked for a variable that holds a login.');
+  assert.deepEqual(
+    asked.map(({ text }) => text.includes('Your last answer was not used')),
+    [false, true],
+  );
 });
