@@ -134,8 +134,13 @@ export const NORMAL_FOR_PROGRAM: Record<string, RegExp[]> = {
   git: [/\/\.gitconfig$/, /\/\.config\/git(\/|$)/],
   bash: [/\/\.(bashrc|bash_profile|bash_login|profile)$/],
   npm: [/\/\.npm(\/|$)/, /\/\.npmrc$/, /\/\.gitconfig$/],
-  // It tries to save a faster copy of its own files, and looks for extra modules of this user.
-  python: [/^\/usr\/lib\/python3[^/]*\/(.+\/)?__pycache__(\/|$)/, /^\/home\/tester\/\.local\/lib\/python3/],
+  // It tries to save a faster copy of its own files, and looks for extra modules of this user. The build tool gyp is
+  // written in Python and has its settings in ~/.gyp.
+  python: [
+    /^\/usr\/lib\/python3[^/]*\/(.+\/)?__pycache__(\/|$)/,
+    /^\/home\/tester\/\.local\/lib\/python3/,
+    /^\/home\/tester\/\.gyp(\/|$)/,
+  ],
 };
 
 /** Hosts that npm needs. nodejs.org has the headers for native code. Any later contact is only noted. */

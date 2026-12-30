@@ -1,7 +1,7 @@
 import { z } from './zod.ts';
 
 /** Bump this whenever the rules change. Saved results from another version are not reused. */
-export const RULES_VERSION = 6;
+export const RULES_VERSION = 7;
 
 export const scanStatus = z.enum(['queued', 'running', 'done', 'failed']);
 export type ScanStatus = z.infer<typeof scanStatus>;

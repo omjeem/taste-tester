@@ -300,6 +300,7 @@ test('normal behaviour is not flagged', () => {
       // Python tries to save a faster copy of its own files, which a package cannot stop.
       file('/usr/lib/python3.14/json/__pycache__/x.pyc', 'write', PYTHON, false),
       file('/home/tester/.local/lib/python3.14/site-packages', 'check', PYTHON, false),
+      file('/home/tester/.gyp', 'check', PYTHON, false),
       // Looking for a settings file in the project and every folder above it.
       ...['/home/tester/project', '/home/tester', '/home', ''].map((dir) =>
         file(`${dir}/.toolrc`, 'read', PKG, false),
@@ -341,6 +342,7 @@ test('the same places are flagged when the package has no such excuse', () => {
     { files: [file('/etc/passwd', 'write')] },
     { files: [file('/usr/lib/python3.14/json/__pycache__/x.pyc', 'write')] },
     { files: [file('/usr/lib/python3.14/os.py', 'write', PYTHON)] },
+    { files: [file('/home/tester/.gyp')] },
     { files: [file('/etc/passwd', 'edit')] },
     { files: [file('/root/x')] },
     { files: [file('/home/sprite/x')] },
