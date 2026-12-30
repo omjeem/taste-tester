@@ -9,27 +9,30 @@ import {
   type ScanSummary,
   type Stage,
 } from '@taste/shared';
-import { age, paint, plain, reportLines, type Style } from './print.ts';
-import { checkServer, type Io, isExpired, Problem, refresh, Settings, signIn } from './session.ts';
+import { age, plain, reportLines, type Style, until } from './print.ts';
+import { Problem, Settings } from './settings.ts';
 
 export const HELP = `Test an npm package on a throwaway computer before it touches yours.
 
   taste check <package[@version]>   show what the package does
   taste add <package[@version]>     show it, then install that exact version
-  taste login | logout | whoami
 
   --fresh           ignore a saved result and test again
   --json            print the result for a program to read
-  --server <url>    with login: use another TasteTester server
+  --server <url>    use another TasteTester server (or set TASTE_SERVER)
   -- <npm options>  with add: passed on to npm install, for example -- --save-dev
+
+You need no account. New tests are limited to a number per day, saved results are not.
 
 "check" ends with 0 when nothing suspicious was seen, and with 1 for anything else.
 "add" ends with 0 only when the package was installed. Problems with the command itself end with 2.`;
 
 /** Everything the command needs from the outside, so tests can replace it. */
-export type World = Io & {
+export type World = {
   argv: string[];
   home: string;
+  /** Another server than the usual one. */
+  server: string | undefined;
   version: string;
   style: Style;
   out: (line: string) => void;
@@ -39,7 +42,9 @@ export type World = Io & {
   /** Asks a yes-or-no question. Null when there is nobody to answer. */
   confirm: ((question: string) => Promise<boolean>) | null;
   npm: (args: string[], json: boolean) => Promise<number>;
-  openPage: (url: string) => void;
+  fetch: typeof fetch;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
 };
 
 const POLL_MS = 2000;
@@ -70,11 +75,10 @@ type Found = { report: ScanReport; saved: boolean };
 
 class Command {
   readonly #world: World;
-  readonly #settings: Settings;
+  #settings!: Settings;
 
   constructor(world: World) {
     this.#world = world;
-    this.#settings = new Settings(world.home);
   }
 
   async run(): Promise<number> {
@@ -94,19 +98,11 @@ class Command {
       return command || values.help ? 0 : 2;
     }
     if (rest.length > 0) throw new Problem('One package at a time, please.');
-    if (values.server && command !== 'login') throw new Problem('--server only works with taste login.');
     if (forNpm.length > 0 && command !== 'add') throw new Problem('Options after -- are only for taste add.');
     const flags = { fresh: values.fresh === true, json: values.json === true };
+    this.#settings = new Settings(world.home, values.server ?? world.server);
 
     switch (command) {
-      case 'login':
-        return this.#login(values.server);
-      case 'logout':
-        this.#settings.update({ tokens: undefined });
-        world.out('Signed out on this computer.');
-        return 0;
-      case 'whoami':
-        return this.#whoami(flags);
       case 'check':
         return this.#check(this.#spec(name), flags);
       case 'add':
@@ -117,39 +113,6 @@ class Command {
   }
 
   // --- Commands -----------------------------------------------------------
-
-  async #login(server: string | undefined): Promise<number> {
-    if (server)
-      this.#settings.update({ server: checkServer(server), tokens: undefined, clientId: undefined });
-    const { clientId } = await this.#api<{ clientId: string | null }>('/api/cli');
-    if (!clientId) throw new Problem(`Signing in is not set up on ${this.#settings.server}.`);
-    const c = paint(this.world.style);
-    const tokens = await signIn({
-      io: this.world,
-      clientId,
-      show: (code, page, direct) => {
-        this.world.out(`Open this page:   ${plain(page)}`);
-        this.world.out(`Your code there:  ${c('bold', plain(code))}`);
-        if (direct.startsWith('https://')) this.world.openPage(direct);
-        this.world.status('Waiting for you to confirm the code');
-      },
-    });
-    this.world.status(null);
-    this.#settings.update({ clientId, tokens });
-    const user = await this.#me();
-    this.world.out(user ? `Signed in as ${plain(user)}.` : 'Signed in.');
-    return 0;
-  }
-
-  async #whoami({ json }: Flags): Promise<number> {
-    const email = this.#settings.tokens ? await this.#me() : null;
-    if (json) this.world.out(JSON.stringify({ email, server: this.#settings.server }));
-    else
-      this.world.out(
-        email ? `${plain(email)} on ${this.#settings.server}` : 'Not signed in. Run taste login.',
-      );
-    return email ? 0 : 1;
-  }
 
   async #check(spec: PackageSpec, flags: Flags): Promise<number> {
     const found = await this.#find(spec, flags);
@@ -204,7 +167,6 @@ class Command {
     const { world } = this;
     world.status('Looking up the package');
     const text = `${spec.name}@${spec.wanted}`;
-    // Reading saved results needs no login.
     const lookup = await this.#api<{ package: string; version: string; saved: ScanSummary | null }>(
       `/api/lookup?package=${encodeURIComponent(text)}`,
     );
@@ -213,11 +175,6 @@ class Command {
       const report = await this.#api<ScanReport>(`/api/scans/${lookup.saved.id}`);
       world.status(null);
       return { report: this.#sameVersion(report, exact), saved: true };
-    }
-    if (!this.#settings.tokens) {
-      throw new Problem(
-        `${exact} ${fresh ? 'can only be tested again' : 'has no saved result yet. You can test it'} after you sign in: taste login`,
-      );
     }
     const asked = await this.#api<{ kind: string; scan: ScanSummary }>('/api/scans', {
       package: exact,
@@ -244,6 +201,9 @@ class Command {
       } catch (error) {
         // One lost request is no reason to give up on a test that is still running.
         if (++failures >= 5) throw error;
+        // The server wants us to be quiet for a moment, for example because many people share this address.
+        const pause = error instanceof Problem && error.retryAt ? error.retryAt - world.now() : 0;
+        if (pause > 0) await world.sleep(Math.min(pause, 60_000));
       }
       await world.sleep(POLL_MS);
     }
@@ -281,52 +241,37 @@ class Command {
 
   // --- Server ---------------------------------------------------------------
 
-  async #me(): Promise<string | null> {
-    return (await this.#api<{ user: { email: string } | null }>('/api/me')).user?.email ?? null;
-  }
-
   async #api<T>(path: string, body?: unknown): Promise<T> {
-    let response = await this.#send(path, body, await this.#token());
-    if (response.status === 401 && this.#settings.tokens) {
-      response = await this.#send(path, body, await this.#token(true));
-    }
-    const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    if (response.ok) return answer as T;
-    if (response.status === 401) throw new Problem('You are not signed in any more. Run taste login.');
-    throw new Problem(
-      typeof answer.error === 'string'
-        ? plain(answer.error)
-        : `The server answered with an error (HTTP ${response.status}).`,
-    );
-  }
-
-  async #send(path: string, body: unknown, token: string | null): Promise<Response> {
+    const { cookie, server } = this.#settings;
     const headers: Record<string, string> = {
       accept: 'application/json',
       'user-agent': `taste/${this.world.version}`,
+      ...(cookie && { cookie }),
+      ...(body !== undefined && { 'content-type': 'application/json' }),
     };
-    if (token) headers.authorization = `Bearer ${token}`;
-    if (body) headers['content-type'] = 'application/json';
+    let response: Response;
     try {
-      return await this.world.fetch(this.#settings.server + path, {
-        method: body ? 'POST' : 'GET',
+      response = await this.world.fetch(server + path, {
+        method: body === undefined ? 'GET' : 'POST',
         headers,
-        ...(body ? { body: JSON.stringify(body) } : {}),
+        ...(body !== undefined && { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(45_000),
       });
     } catch {
-      throw new Problem(`${this.#settings.server} could not be reached. Check your connection.`);
+      throw new Problem(`${server} could not be reached. Check your connection.`);
     }
-  }
-
-  /** Renews the token when it is about to run out, or when the server refused it. */
-  async #token(renew = false): Promise<string | null> {
-    const { tokens, clientId } = this.#settings;
-    if (!tokens) return null;
-    if (!clientId || !(renew || isExpired(tokens.accessToken, this.world.now()))) return tokens.accessToken;
-    const fresh = await refresh(this.world, clientId, tokens.refreshToken);
-    this.#settings.update({ tokens: fresh ?? undefined });
-    return fresh?.accessToken ?? null;
+    this.#settings.keep(response);
+    const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (response.ok) return answer as T;
+    if (typeof answer.error !== 'string')
+      throw new Problem(`The server answered with an error (HTTP ${response.status}).`);
+    const retryAt = response.status === 429 && typeof answer.retryAt === 'number' ? answer.retryAt : null;
+    // A message about too many requests already says how long to wait.
+    const when =
+      retryAt && answer.code !== 'too_many_requests'
+        ? ` You can start another one ${until(retryAt, this.world.now())}.`
+        : '';
+    throw new Problem(plain(answer.error) + when, retryAt);
   }
 
   // --- Arguments --------------------------------------------------------------

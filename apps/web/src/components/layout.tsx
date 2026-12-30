@@ -1,7 +1,5 @@
 import { type ReactNode, useEffect } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
-import { loginLink, post } from '../lib/api.ts';
-import { useAccount } from '../lib/hooks.tsx';
 
 function Spoon() {
   return (
@@ -31,18 +29,12 @@ function NavItem({ to, children }: { to: string; children: ReactNode }) {
 }
 
 export function Layout() {
-  const { data: me } = useAccount();
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page starts at the top.
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [pathname]);
-
-  const signOut = async () => {
-    const { next } = await post<{ next: string }>('/auth/logout');
-    window.location.assign(next);
-  };
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -61,20 +53,9 @@ export function Layout() {
             <Spoon />
             TasteTester
           </Link>
-          <nav aria-label="Main" className="-ml-2.5 flex flex-wrap items-center">
+          <nav aria-label="Main" className="-mx-2.5 flex flex-wrap items-center">
             <NavItem to="/packages">Packages</NavItem>
-            {me?.user && <NavItem to="/dashboard">My tests</NavItem>}
-            {me?.user?.admin && <NavItem to="/admin">Admin</NavItem>}
-            {me && !me.user && (
-              <a href={loginLink(pathname + search)} className="button-quiet ml-2">
-                Sign in
-              </a>
-            )}
-            {me?.user && (
-              <button type="button" onClick={signOut} className="button-quiet ml-2" title={me.user.email}>
-                Sign out
-              </button>
-            )}
+            <NavItem to="/my-tests">My tests</NavItem>
           </nav>
         </div>
       </header>
@@ -86,10 +67,16 @@ export function Layout() {
         <Outlet />
       </main>
       <footer className="border-t border-rim">
-        <p className="mx-auto max-w-5xl px-4 py-6 text-base text-ink-soft sm:px-6">
-          TasteTester shows what it saw while a package was installed and used on a test machine. It cannot
-          prove that a package has no problems.
-        </p>
+        <div className="mx-auto max-w-5xl space-y-2 px-4 py-6 text-base text-ink-soft sm:px-6">
+          <p>
+            TasteTester shows what it saw while a package was installed and used on a test machine. It cannot
+            prove that a package has no problems.
+          </p>
+          <p>
+            There are no accounts. This site sets one cookie, a random number that counts your new tests and
+            keeps your list of tests.
+          </p>
+        </div>
       </footer>
     </div>
   );

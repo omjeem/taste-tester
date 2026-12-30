@@ -26,19 +26,13 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const get = <T>(path: string, signal?: AbortSignal) => call<T>(path, signal ? { signal } : undefined);
-export const post = <T>(path: string, body: unknown = {}) =>
+const post = <T>(path: string, body: unknown = {}) =>
   call<T>(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
 
-export type Me = {
-  user: { email: string; name: string | null; admin: boolean } | null;
-  login: boolean;
-  dailyLimit: number;
-  usedToday: number;
-};
 export type Lookup = {
   package: string;
   version: string;
@@ -48,26 +42,12 @@ export type Lookup = {
 export type Asked = { kind: 'saved' | 'joined' | 'created'; scan: ScanSummary };
 export type PackagePage = { items: ScanSummary[]; total: number; page: number; pageSize: number };
 export type Preset = { package: string; about: string; demo: boolean; latest: ScanSummary | null };
-export type Presets = { presets: Preset[]; nextRunAt: number | null };
-export type Dashboard = {
+export type Presets = { presets: Preset[] };
+export type MyTests = {
   scans: (ScanSummary & { requestedAt: number })[];
   usedToday: number;
-  /** Null for the admin, who has no limit. */
-  dailyLimit: number | null;
-};
-export type AdminSprite = {
-  name: string;
-  status: 'unprepared' | 'free' | 'busy' | 'broken';
-  cleanCheckpointId: string | null;
-  scanId: string | null;
-  lastError: string | null;
-  updatedAt: number;
-};
-export type AdminPage = {
-  scans: (ScanSummary & { trigger: string; error: string | null; requestedBy: string[] })[];
-  sprites: AdminSprite[];
+  dailyLimit: number;
 };
 export type { ScanReport, ScanSummary, Verdict };
 
 export const startScan = (name: string, fresh = false) => post<Asked>('/api/scans', { package: name, fresh });
-export const loginLink = (returnTo: string) => `/auth/login?return=${encodeURIComponent(returnTo)}`;

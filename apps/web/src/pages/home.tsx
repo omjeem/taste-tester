@@ -1,26 +1,17 @@
 import { packagePath, resultText, type ScanSummary } from '@taste/shared';
-import { type ReactNode, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 import { CopyLine } from '../components/copy.tsx';
 import { ScanBox } from '../components/scan-box.tsx';
 import { DemoLabel, ScanList } from '../components/scan-list.tsx';
 import { Loading, Problem } from '../components/states.tsx';
 import { lookOf, Mark, ResultTag, TONE } from '../components/verdict.tsx';
-import {
-  ApiError,
-  type Asked,
-  type PackagePage,
-  type Preset,
-  type Presets,
-  post,
-  type ScanReport,
-} from '../lib/api.ts';
-import { useApi, useTitle } from '../lib/hooks.tsx';
-import { ago, until } from '../lib/time.ts';
+import type { PackagePage, Preset, Presets, ScanReport } from '../lib/api.ts';
+import { startTest, useApi, useGo, useTitle } from '../lib/hooks.tsx';
+import { ago } from '../lib/time.ts';
 
 export function HomePage() {
   useTitle('TasteTester');
-  const [params] = useSearchParams();
   const presets = useApi<Presets>('/api/presets');
   const demo = presets.data?.presets.find((preset) => preset.demo)?.latest ?? null;
 
@@ -28,11 +19,6 @@ export function HomePage() {
     <div className="space-y-20 sm:space-y-24">
       <section className="grid items-start gap-x-14 gap-y-12 lg:grid-cols-[1.15fr_1fr]">
         <div className="space-y-7">
-          {params.get('login') === 'failed' && (
-            <p role="alert" className="card border-paprika p-4">
-              Signing in did not work. Please try again.
-            </p>
-          )}
           <h1 className="text-[2.6rem] leading-[1.05] tracking-tight sm:text-6xl">
             Let a throwaway computer try that npm package first
           </h1>
@@ -40,7 +26,7 @@ export function HomePage() {
             TasteTester installs and uses a package on an isolated machine that holds only fake secrets. Then
             it shows you which files, hosts and programs the package went for.
           </p>
-          <ScanBox initial={params.get('package') ?? ''} />
+          <ScanBox />
           <div className="space-y-2">
             <p className="font-semibold">Or from your terminal, instead of npm install:</p>
             <CopyLine command="taste add cool-dates" />
@@ -50,10 +36,6 @@ export function HomePage() {
               </summary>
               <div className="mt-2 space-y-2">
                 <CopyLine command={`npm install -g ${window.location.origin}/cli.tgz`} />
-                <p className="text-base text-ink-soft">
-                  Then sign in once with <code className="font-mono">taste login</code>. Saved results also
-                  work without it.
-                </p>
               </div>
             </details>
           </div>
@@ -204,11 +186,11 @@ function Examples({ loaded }: { loaded: ReturnType<typeof useApi<Presets>> }) {
   return (
     <section aria-labelledby="examples">
       <h2 id="examples" className="text-3xl">
-        Try an example, no sign-in needed
+        Try an example
       </h2>
       <p className="mt-2 max-w-prose text-ink-soft">
-        Open a saved report, or watch a new test live. To save power, visitors share one live test every 10
-        minutes.
+        Open a saved report, or watch a new test live. A live test takes about half a minute and counts as one
+        of your new tests for today.
       </p>
       <div className="mt-5">
         {error ? (
@@ -218,7 +200,7 @@ function Examples({ loaded }: { loaded: ReturnType<typeof useApi<Presets>> }) {
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2">
             {data.presets.map((preset) => (
-              <Example key={preset.package} preset={preset} nextRunAt={data.nextRunAt} />
+              <Example key={preset.package} preset={preset} />
             ))}
           </ul>
         )}
@@ -227,21 +209,8 @@ function Examples({ loaded }: { loaded: ReturnType<typeof useApi<Presets>> }) {
   );
 }
 
-function Example({ preset, nextRunAt }: { preset: Preset; nextRunAt: number | null }) {
-  const navigate = useNavigate();
-  const [state, setState] = useState<{ busy: boolean; problem: string | null }>({
-    busy: false,
-    problem: null,
-  });
-  const run = async () => {
-    setState({ busy: true, problem: null });
-    try {
-      const asked = await post<Asked>('/api/presets/run', { package: preset.package });
-      navigate(`/scans/${asked.scan.id}`);
-    } catch (error) {
-      setState({ busy: false, problem: error instanceof ApiError ? error.message : 'That did not work.' });
-    }
-  };
+function Example({ preset }: { preset: Preset }) {
+  const { busy, problem, go } = useGo();
   return (
     <li className="card flex flex-col gap-3 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -258,18 +227,19 @@ function Example({ preset, nextRunAt }: { preset: Preset; nextRunAt: number | nu
             Open the report<span className="sr-only"> of {preset.package}</span>
           </Link>
         )}
-        {nextRunAt ? (
-          <span className="text-base text-ink-soft">Next live test {until(nextRunAt)}</span>
-        ) : (
-          <button type="button" className="link min-h-11 font-semibold" onClick={run} disabled={state.busy}>
-            {state.busy ? 'Starting' : 'Watch a live test'}
-            <span className="sr-only"> of {preset.package}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          className="link min-h-11 font-semibold"
+          onClick={() => go(() => startTest(preset.package, true))}
+          disabled={busy}
+        >
+          {busy ? 'Starting' : 'Watch a live test'}
+          <span className="sr-only"> of {preset.package}</span>
+        </button>
       </div>
-      {state.problem && (
+      {problem && (
         <p role="alert" className="text-paprika">
-          {state.problem}
+          {problem}
         </p>
       )}
     </li>

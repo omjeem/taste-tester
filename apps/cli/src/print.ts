@@ -101,3 +101,9 @@ export function age(then: number, now: number): string {
         : [Math.floor(minutes / 1440), 'day'];
   return `${count} ${unit}${count === 1 ? '' : 's'} ago`;
 }
+
+export function until(then: number, now: number): string {
+  const minutes = Math.max(1, Math.ceil((then - now) / 60_000));
+  const [count, unit] = minutes < 90 ? [minutes, 'minute'] : [Math.round(minutes / 60), 'hour'];
+  return `in ${count} ${unit}${count === 1 ? '' : 's'}`;
+}

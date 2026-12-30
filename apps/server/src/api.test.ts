@@ -3,42 +3,13 @@ import { test } from 'node:test';
 import { parseConfig } from '@taste/config';
 import { type ScanRequest, Store } from '@taste/db';
 import type { ScanReport, Verdict } from '@taste/shared';
-import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { buildApp } from './app.ts';
-import { localPath } from './auth.ts';
+import { FLOOD } from './guard.ts';
 import { LiveUpdates } from './live.ts';
 import { type PackageInfo, type Registry, RegistryError } from './registry.ts';
-import { createWorkos } from './workos.ts';
 
 const SITE = 'https://taste.test';
-const CLIENT = 'client_test';
-const ISSUER = `https://api.workos.com/user_management/${CLIENT}`;
 const ORIGIN = { origin: SITE };
-const { publicKey, privateKey } = await generateKeyPair('RS256');
-const stranger = await generateKeyPair('RS256');
-const keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), alg: 'RS256', kid: 'k1' }] });
-
-type Claims = { sub?: string; issuer?: string; client?: string; expiresIn?: number; key?: CryptoKey };
-function token({
-  sub = 'user_1',
-  issuer = ISSUER,
-  client = CLIENT,
-  expiresIn = 300,
-  key = privateKey,
-}: Claims = {}) {
-  return new SignJWT({ client_id: client, sid: 'session_1' })
-    .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-    .setSubject(sub)
-    .setIssuer(issuer)
-    .setExpirationTime(Math.floor(Date.now() / 1000) + expiresIn)
-    .sign(key);
-}
-
-const people: Record<string, { email: string; email_verified: boolean }> = {
-  user_1: { email: 'dev@example.com', email_verified: true },
-  user_admin: { email: 'Admin@Example.com', email_verified: true },
-  user_fake_admin: { email: 'admin@example.com', email_verified: false },
-};
 
 async function setup(options: { env?: Record<string, string>; log?: string[] } = {}) {
   const config = parseConfig({
@@ -48,34 +19,11 @@ async function setup(options: { env?: Record<string, string>; log?: string[] } =
     GEMINI_MODEL: 'x',
     SPRITES_TOKEN: 'x',
     TEST_SPRITES: 'taste-test-1',
-    ADMIN_EMAIL: 'admin@example.com',
-    WORKOS_CLIENT_ID: CLIENT,
-    WORKOS_API_KEY: 'workos-api-key',
-    WORKOS_COOKIE_PASSWORD: 'p'.repeat(32),
     DAILY_SCAN_LIMIT: '2',
     ...options.env,
   });
   const store = new Store(':memory:', 1);
   store.setCleanCheckpoint('taste-test-1', 'clean-1');
-  const workosCalls: { url: string; body: Record<string, string> }[] = [];
-  let who = 'user_1';
-  const workos =
-    config.login &&
-    createWorkos({
-      login: config.login,
-      store,
-      keys,
-      fetch: async (url, init) => {
-        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
-        workosCalls.push({ url: String(url), body });
-        const id = /\/users\/(\w+)$/.exec(String(url))?.[1];
-        if (id) return Response.json({ id, ...people[id] });
-        if (body.code === 'bad' || body.refresh_token === 'revoked')
-          return new Response('{}', { status: 400 });
-        const access_token = await token({ sub: who });
-        return Response.json({ access_token, refresh_token: 'refresh-2', user: { id: who, ...people[who] } });
-      },
-    });
   const registry: Registry = {
     find: async ({ name, wanted }): Promise<PackageInfo> => {
       if (name === 'missing')
@@ -94,26 +42,37 @@ async function setup(options: { env?: Record<string, string>; log?: string[] } =
     },
   };
   let woken = 0;
-  const repaired: string[] = [];
   const live = new LiveUpdates();
-  const worker = { wake: () => void woken++, repair: async (name: string) => void repaired.push(name) };
+  const worker = { wake: () => void woken++ };
   const logTo = { write: (line: string) => void options.log?.push(line) };
-  const app = await buildApp({ config, store, registry, worker, live, workos, web: '/nowhere', logTo });
+  const app = await buildApp({ config, store, registry, worker, live, web: '/nowhere', logTo });
 
-  const cookies = (response: { cookies: { name: string; value: string }[] }) =>
-    Object.fromEntries(response.cookies.filter((c) => c.value).map((c) => [c.name, c.value]));
-  /** Goes through the whole browser login and returns the session cookie. */
-  const signIn = async (user = 'user_1', returnTo = '/dashboard') => {
-    who = user;
-    const start = await app.inject({ url: `/auth/login?return=${encodeURIComponent(returnTo)}` });
-    const state = new URL(String(start.headers.location)).searchParams.get('state');
-    const back = await app.inject({
-      url: `/auth/callback?code=good&state=${state}`,
-      cookies: cookies(start),
-    });
-    return { start, back, session: cookies(back) };
+  /** Someone with a browser: keeps the cookie that the site sent. */
+  const visitor = (address = '203.0.113.7') => {
+    let jar: Record<string, string> = {};
+    const headers = { 'fly-client-ip': address };
+    const get = async (url: string) => {
+      const response = await app.inject({ url, cookies: jar, headers });
+      for (const { name, value } of response.cookies) jar = { ...jar, [name]: value };
+      return response;
+    };
+    const start = async (name: unknown, more: Record<string, unknown> = {}) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/scans',
+        cookies: jar,
+        headers: { ...headers, ...ORIGIN },
+        payload: { package: name, ...more },
+      });
+      for (const { name: key, value } of response.cookies) jar = { ...jar, [key]: value };
+      return response;
+    };
+    const forget = () => {
+      jar = {};
+    };
+    return { get, start, forget, cookie: () => jar.taste_visitor };
   };
-  return { app, store, live, signIn, cookies, workosCalls, repaired, woken: () => woken };
+  return { app, store, live, visitor, woken: () => woken };
 }
 
 const saved = (store: Store, name: string, verdict: Verdict, over: Partial<ScanRequest> = {}): string => {
@@ -124,10 +83,8 @@ const saved = (store: Store, name: string, verdict: Verdict, over: Partial<ScanR
     publishedAt: null,
     installScripts: [],
     demo: false,
-    trigger: 'user',
-    userId: null,
     fresh: true,
-    dailyLimit: null,
+    by: null,
     ...over,
   });
   const id = store.claimNext()?.scan.id ?? '';
@@ -145,189 +102,134 @@ const saved = (store: Store, name: string, verdict: Verdict, over: Partial<ScanR
   return id;
 };
 
-test('browser login: hosted page, checked state, HTTP-only cookie', async () => {
-  const { app, signIn, workosCalls } = await setup();
-  const { start, back, session } = await signIn('user_1', '/packages');
-  const url = new URL(String(start.headers.location));
-  assert.equal(url.origin + url.pathname, 'https://api.workos.com/user_management/authorize');
-  assert.equal(url.searchParams.get('redirect_uri'), `${SITE}/auth/callback`);
-  assert.ok((url.searchParams.get('state') ?? '').length >= 40);
-  assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
-  assert.equal(back.headers.location, '/packages');
-  const cookie = back.cookies.find((c) => c.name === 'taste_session');
+test('anyone can test any package, without an account', async () => {
+  const { visitor, woken } = await setup({ env: { DAILY_SCAN_LIMIT: '10' } });
+  const { start } = visitor();
+  for (const name of ['../x', 'https://evil.com/x.tgz', 'x; id', '', 5, 'a'.repeat(500)]) {
+    assert.equal((await start(name)).statusCode, 400, String(name));
+  }
+  assert.equal((await start('missing')).statusCode, 404);
+  assert.equal((await start('a')).json().kind, 'created');
+  assert.equal((await start('a')).json().kind, 'joined');
+  assert.equal((await start('@scope/b@2.0.0')).json().kind, 'created');
+  assert.equal(woken(), 2, 'only new scans wake the worker');
+});
+
+test('a visitor gets one cookie when they arrive, and keeps it', async () => {
+  const { app, visitor } = await setup();
+  const first = await app.inject({ url: '/api/packages' });
+  const cookie = first.cookies.find((c) => c.name === 'taste_visitor');
+  assert.match(cookie?.value ?? '', /^[\w-]{22}$/);
   assert.deepEqual(
     [cookie?.httpOnly, cookie?.secure, cookie?.sameSite, cookie?.path],
     [true, true, 'Lax', '/'],
   );
-  assert.equal(workosCalls[0]?.body.code_verifier?.length, 43);
-
-  const me = (await app.inject({ url: '/api/me', cookies: session })).json();
-  assert.deepEqual(me.user, { email: 'dev@example.com', name: null, admin: false });
+  const { get } = visitor();
+  await get('/api/packages');
+  assert.equal((await get('/api/packages')).cookies.length, 0, 'not sent again');
+  const odd = await app.inject({ url: '/api/packages', cookies: { taste_visitor: 'a b"<script>' } });
+  assert.equal(odd.cookies.length, 1, 'something else in its place is replaced');
+  assert.equal((await app.inject({ url: '/assets/x.js' })).cookies.length, 0, 'files are the same for all');
 });
 
-test('the log never holds a login code, a cookie or a token', async () => {
-  const lines: string[] = [];
-  const { app, signIn } = await setup({ log: lines });
-  const { session } = await signIn();
-  const bearer = await token();
-  await app.inject({ url: '/api/me?note=private', headers: { authorization: `Bearer ${bearer}` } });
-  const log = lines.join('');
-  assert.match(log, /"path":"\/auth\/callback"/);
-  assert.match(log, /"path":"\/api\/me"/);
-  for (const secret of ['good', 'state', 'private', 'remoteAddress', session.taste_session ?? '-', bearer])
-    assert.ok(!log.includes(secret), secret.slice(0, 20));
+test('each visitor has a daily limit and sees only their own tests', async () => {
+  const { visitor } = await setup();
+  const [ann, ben] = [visitor('203.0.113.1'), visitor('203.0.113.2')];
+  for (const name of ['a', 'b']) assert.equal((await ann.start(name)).statusCode, 200);
+  const over = await ann.start('c');
+  assert.deepEqual([over.statusCode, over.json().code], [429, 'visitor']);
+  assert.match(over.json().error, /2 new tests a day/);
+  assert.ok(over.json().retryAt > Date.now());
+  assert.equal((await ben.start('c')).statusCode, 200);
+
+  const mine = (await ann.get('/api/my-tests')).json();
+  assert.deepEqual(mine.scans.map((s: ScanReport) => s.package).sort(), ['a', 'b']);
+  assert.deepEqual([mine.usedToday, mine.dailyLimit], [2, 2]);
+  assert.deepEqual((await visitor().get('/api/my-tests')).json().scans, []);
 });
 
-test('a callback with a missing, wrong or reused state signs nobody in', async () => {
-  const { app, cookies } = await setup();
-  const start = await app.inject({ url: '/auth/login' });
-  const state = new URL(String(start.headers.location)).searchParams.get('state');
-  for (const [url, jar] of [
-    [`/auth/callback?code=good&state=${state}`, {}],
-    ['/auth/callback?code=good&state=wrong', cookies(start)],
-    ['/auth/callback?code=good', cookies(start)],
-    [`/auth/callback?state=${state}`, cookies(start)],
-    [`/auth/callback?code=bad&state=${state}`, cookies(start)],
-    [`/auth/callback?code=good&state=${state}`, { taste_login: 'forged' }],
-  ] as const) {
-    const response = await app.inject({ url, cookies: jar });
-    assert.equal(response.headers.location, '/?login=failed', url);
-    assert.equal(cookies(response).taste_session, undefined);
+test('deleting the cookie gives no more than three tests at once and no endless supply', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { store, visitor } = await setup();
+  const sneaky = visitor();
+  const finishAll = () => {
+    for (let next = store.claimNext(); next; next = store.claimNext()) {
+      store.failScan(next.scan.id, 'x');
+      store.setSprite('taste-test-1', 'free');
+    }
+  };
+  const again = (n: number) => {
+    sneaky.forget();
+    return sneaky.start(`p${n}`);
+  };
+  for (const n of [1, 2, 3]) assert.equal((await again(n)).statusCode, 200);
+  assert.equal((await again(4)).json().code, 'at_once');
+  let started = 3;
+  let answer = await again(5);
+  for (let n = 10; started < 40; n++) {
+    finishAll();
+    t.mock.timers.tick(60_000); // Slow enough to stay below the flood guard.
+    answer = await again(n);
+    if (answer.statusCode !== 200) break;
+    started++;
   }
+  assert.deepEqual([started, answer.statusCode, answer.json().code], [30, 429, 'address']);
+  assert.equal((await visitor('198.51.100.9').start('x')).statusCode, 200, 'someone else is not affected');
 });
 
-test('after login only our own pages can be the next stop', () => {
-  assert.equal(localPath('/packages/@scope/x/1.0.0?a=b'), '/packages/@scope/x/1.0.0?a=b');
-  for (const bad of [
-    '//evil.com',
-    '/\\evil.com',
-    'https://evil.com',
-    'javascript:alert(1)',
-    '/a b',
-    '/auth/login',
-    '',
-    undefined,
-    5,
-  ]) {
-    assert.equal(localPath(bad), '/dashboard', String(bad));
-  }
-});
-
-test('the CLI token and the browser session belong to the same user', async () => {
-  const { app, signIn, store } = await setup();
-  const authorization = `Bearer ${await token()}`;
-  const asked = await app.inject({
-    method: 'POST',
-    url: '/api/scans',
-    headers: { authorization },
-    payload: { package: 'left-pad' },
-  });
-  assert.deepEqual([asked.statusCode, asked.json().kind], [200, 'created']);
-  const { session } = await signIn('user_1');
-  const dashboard = (await app.inject({ url: '/api/dashboard', cookies: session })).json();
+test('an address that floods the site is blocked, and nobody else is', async () => {
+  const log: string[] = [];
+  const { app, visitor } = await setup({ log });
+  const flood = async (url: string, times: number, address = '203.0.113.7') => {
+    let last = await app.inject({ url, headers: { 'fly-client-ip': address } });
+    for (let i = 1; i < times; i++) last = await app.inject({ url, headers: { 'fly-client-ip': address } });
+    return last;
+  };
+  const slow = await flood('/packages', FLOOD.perMinute + 1);
   assert.deepEqual(
-    dashboard.scans.map((s: ScanReport) => s.package),
-    ['left-pad'],
+    [slow.statusCode, Number(slow.headers['retry-after']) <= 60],
+    [429, true],
+    'pages count too',
   );
-  assert.equal(dashboard.usedToday, 1);
-  assert.equal(store.adminScans()[0]?.requestedBy[0], 'dev@example.com');
+  const blocked = await flood('/api/packages', FLOOD.blockFrom);
+  assert.equal(blocked.statusCode, 403);
+  assert.match(blocked.json().error, /blocked for 60 minutes/);
+  assert.equal((await visitor('203.0.113.8').get('/api/packages')).statusCode, 200);
+  assert.equal(log.filter((line) => line.includes('blocked for 60 minutes')).length, 1, 'logged once');
+  assert.doesNotMatch(log.join(''), /203\.0\.113/, 'the log has no addresses');
 });
 
-test('forged, foreign, expired and broken tokens are refused', async () => {
+test('a flood cannot hide behind a faked address, and an unknown address blocks nobody', async () => {
   const { app } = await setup();
-  const [header, , signature] = (await token()).split('.');
-  const bad = [
-    await token({ key: stranger.privateKey }),
-    await token({ issuer: 'https://evil.example' }),
-    await token({ client: 'client_other' }),
-    await token({ expiresIn: -10 }),
-    `${header}.${Buffer.from(JSON.stringify({ sub: 'user_admin', iss: ISSUER, exp: 9999999999 })).toString('base64url')}.${signature}`,
-    `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: 'user_1', iss: ISSUER })).toString('base64url')}.`,
-    'nonsense',
-  ];
-  for (const each of bad) {
-    const headers = { authorization: `Bearer ${each}` };
-    assert.equal((await app.inject({ url: '/api/dashboard', headers })).statusCode, 401);
+  const ask = (headers: Record<string, string>) => app.inject({ url: '/api/lookup?package=x', headers });
+  const answers = [];
+  for (let i = 0; i < 31; i++) {
+    const faked = { 'x-forwarded-for': `10.0.0.${i}`, 'x-real-ip': `198.51.100.${i}` };
+    answers.push((await ask({ ...faked, 'fly-client-ip': '203.0.113.7' })).statusCode);
   }
-  assert.equal(
-    (await app.inject({ url: '/api/dashboard', cookies: { taste_session: 'forged' } })).statusCode,
-    401,
-  );
-});
-
-test('an expired session is renewed once, and ends when it was revoked', async () => {
-  const { app, store, workosCalls, cookies } = await setup();
-  const { createSealer } = await import('./seal.ts');
-  const sealer = createSealer('p'.repeat(32));
-  store.saveUser({ workosUserId: 'user_1', email: 'dev@example.com', emailVerified: true, name: null });
-  const cookie = async (r: string) => ({
-    taste_session: await sealer.seal({ a: await token({ expiresIn: -5 }), r }, 'session', 1000),
-  });
-
-  const jar = await cookie('refresh-1');
-  const both = await Promise.all([1, 2].map(() => app.inject({ url: '/api/me', cookies: jar })));
-  for (const response of both) {
-    assert.equal(response.json().user.email, 'dev@example.com');
-    assert.ok(cookies(response).taste_session, 'the new session is sent back');
-  }
-  assert.equal(workosCalls.filter((call) => call.body.grant_type === 'refresh_token').length, 1);
-
-  const ended = await app.inject({ url: '/api/me', cookies: await cookie('revoked') });
-  assert.equal(ended.json().user, null);
-  assert.equal(ended.cookies.find((c) => c.name === 'taste_session')?.value, '');
+  assert.deepEqual([answers.at(0), answers.at(29), answers.at(30)], [200, 200, 429]);
+  for (let i = 0; i < 40; i++)
+    assert.equal((await ask({ 'fly-client-ip': i % 2 ? '10.0.0.1' : 'nonsense' })).statusCode, 200);
 });
 
 test('another site cannot make a visitor start anything', async () => {
-  const { app, signIn } = await setup();
-  const { session } = await signIn();
+  const { app } = await setup();
   const post = (headers: Record<string, string>) =>
-    app.inject({ method: 'POST', url: '/api/scans', cookies: session, headers, payload: { package: 'x' } });
+    app.inject({ method: 'POST', url: '/api/scans', headers, payload: { package: 'x' } });
   assert.equal((await post({ origin: 'https://evil.com' })).statusCode, 403);
-  assert.equal((await post({})).statusCode, 403);
+  assert.equal((await post({ origin: 'null' })).statusCode, 403);
   assert.equal((await post(ORIGIN)).statusCode, 200);
+  assert.equal((await post({})).statusCode, 200, 'the taste command is not a browser and sends no origin');
 });
 
-test('signing out clears the cookie and ends the session at WorkOS', async () => {
-  const { app, signIn } = await setup();
-  const { session } = await signIn();
-  const out = await app.inject({ method: 'POST', url: '/auth/logout', cookies: session, headers: ORIGIN });
-  assert.match(out.json().next, /sessions\/logout\?session_id=session_1/);
-  assert.equal(out.cookies.find((c) => c.name === 'taste_session')?.value, '');
-});
-
-test('starting a scan needs a login, a valid name and room in the daily limit', async () => {
-  const { app, signIn, woken } = await setup();
-  const post = (name: unknown, jar = {}) =>
-    app.inject({
-      method: 'POST',
-      url: '/api/scans',
-      cookies: jar,
-      headers: ORIGIN,
-      payload: { package: name, userId: 'someone-else' },
-    });
-  assert.equal((await post('x')).statusCode, 401);
-  const { session } = await signIn();
-  for (const name of ['../x', 'https://evil.com/x.tgz', 'x; id', '', 5, 'a'.repeat(500)]) {
-    assert.equal((await post(name, session)).statusCode, 400, String(name));
-  }
-  assert.equal((await post('missing', session)).statusCode, 404);
-  assert.equal((await post('a', session)).json().kind, 'created');
-  assert.equal((await post('a', session)).json().kind, 'joined');
-  assert.equal((await post('b', session)).json().kind, 'created');
-  const over = await post('c', session);
-  assert.deepEqual([over.statusCode, over.json().code], [429, 'daily_limit']);
-  assert.equal(woken(), 2, 'only new scans wake the worker');
-});
-
-test('reading results needs no login and never shows who asked', async () => {
-  const { app, store } = await setup();
-  const user = store.saveUser({
-    workosUserId: 'user_1',
-    email: 'private@example.com',
-    emailVerified: true,
-    name: 'Private',
-  });
-  const id = saved(store, '@scope/thing', 'green', { userId: user.id });
+test('results are open to anyone and never show who asked', async () => {
+  const { app, store, visitor } = await setup();
+  const ann = visitor();
+  await ann.start('@scope/thing');
+  const id = store.claimNext()?.scan.id ?? '';
+  store.failScan(id, 'x');
+  store.setSprite('taste-test-1', 'free');
+  const done = saved(store, '@scope/thing', 'green');
   const pages = await Promise.all(
     [
       '/api/packages',
@@ -336,88 +238,34 @@ test('reading results needs no login and never shows who asked', async () => {
       `/api/scans/${id}`,
       '/api/lookup?package=%40scope%2Fthing',
       '/api/presets',
+      '/api/health',
     ].map((url) => app.inject({ url })),
   );
   for (const page of pages) {
     assert.equal(page.statusCode, 200);
-    assert.doesNotMatch(page.body, new RegExp(`private|${user.id}`, 'i'));
+    assert.doesNotMatch(page.body, new RegExp(`visitor|address|203\\.0\\.113|${ann.cookie()}`, 'i'));
   }
-  assert.equal(pages[4]?.json().saved.id, id);
+  assert.equal(pages[4]?.json().saved.id, done);
   assert.equal((await app.inject({ url: '/api/report?package=nope&version=1.0.0' })).statusCode, 404);
   assert.equal((await app.inject({ url: '/api/packages?page=0' })).statusCode, 400);
 });
 
-test('anyone can run an example, but only one in ten minutes for everyone together', async () => {
-  const { app, store } = await setup();
-  const post = (name: string) =>
-    app.inject({ method: 'POST', url: '/api/presets/run', headers: ORIGIN, payload: { package: name } });
-  assert.equal((await post('left-pad')).statusCode, 404, 'only examples');
-  assert.equal((await post('chalk')).json().kind, 'created');
-  const second = await post('esbuild');
-  assert.equal(second.statusCode, 429);
-  assert.ok(second.json().retryAt > Date.now());
-  assert.ok((await app.inject({ url: '/api/presets' })).json().nextRunAt > Date.now());
-  assert.equal(store.runningOrQueued(), 1);
-});
-
-test('admin pages are only for the verified admin address, checked every time', async () => {
-  const { app, signIn, store, repaired } = await setup();
-  const failed = saved(store, 'x', 'green');
-  const urls: ['GET' | 'POST', string][] = [
-    ['GET', '/api/admin'],
-    ['POST', `/api/admin/scans/${failed}/retry`],
-    ['POST', '/api/admin/sprites/taste-test-1/reset'],
-  ];
-  for (const user of [null, 'user_1', 'user_fake_admin']) {
-    const jar = user ? (await signIn(user)).session : {};
-    for (const [method, url] of urls) {
-      assert.equal(
-        (await app.inject({ method, url, cookies: jar, headers: ORIGIN })).statusCode,
-        404,
-        `${user} ${url}`,
-      );
-    }
-  }
-  assert.deepEqual(repaired, []);
-  const { session } = await signIn('user_admin');
-  const page = await app.inject({ url: '/api/admin', cookies: session });
-  assert.equal(page.json().sprites[0].name, 'taste-test-1');
-  const reset = await app.inject({
-    method: 'POST',
-    url: urls[2]?.[1] ?? '',
-    cookies: session,
-    headers: ORIGIN,
-  });
-  assert.deepEqual([reset.statusCode, repaired], [200, ['taste-test-1']]);
-  const retry = await app.inject({
-    method: 'POST',
-    url: urls[1]?.[1] ?? '',
-    cookies: session,
-    headers: ORIGIN,
-  });
-  assert.equal(retry.statusCode, 409, 'a finished scan is not repeated');
-});
-
 test('the live view starts with the saved state, follows changes and closes at the end', async () => {
-  const { app, store, live } = await setup();
-  store.requestScan({
-    package: 'x',
-    version: '1.0.0',
-    description: null,
-    publishedAt: null,
-    installScripts: [],
-    demo: false,
-    trigger: 'user',
-    userId: null,
-    fresh: true,
-    dailyLimit: null,
-  });
+  const { app, store, live, visitor } = await setup();
+  await visitor().start('x');
   const id = store.claimNext()?.scan.id ?? '';
   await app.listen({ port: 0, host: '127.0.0.1' });
   const address = app.server.address();
   const port = typeof address === 'object' ? address?.port : 0;
-  const response = await fetch(`http://127.0.0.1:${port}/api/scans/${id}/live`);
+  const url = `http://127.0.0.1:${port}/api/scans/${id}/live`;
+  const headers = { 'fly-client-ip': '203.0.113.7' };
+  const response = await fetch(url, { headers });
   assert.match(response.headers.get('content-type') ?? '', /event-stream/);
+
+  const others = await Promise.all(
+    Array.from({ length: FLOOD.liveViews }, () => fetch(url, { headers }).then((r) => r.status)),
+  );
+  assert.equal(others.filter((status) => status === 429).length, 1, 'one too many from the same address');
 
   setTimeout(() => {
     store.setStage(id, 'installing');
@@ -435,19 +283,25 @@ test('the live view starts with the saved state, follows changes and closes at t
   assert.match(text, /event: end/);
   assert.equal(live.open, 0, 'nothing is left listening');
 
-  const again = await (await fetch(`http://127.0.0.1:${port}/api/scans/${id}/live`)).text();
+  const again = await (await fetch(url, { headers })).text();
   assert.match(again, /"status":"failed"[\s\S]*event: end/, 'a finished scan answers and closes at once');
   await app.close();
 });
 
-test('a visitor cannot dodge the rate limit by claiming other addresses', async () => {
-  const { app } = await setup();
-  const ask = (i: number, real = '203.0.113.7') =>
-    app.inject({ url: '/api/lookup?package=x', headers: { 'x-forwarded-for': `10.0.0.${i}, ${real}` } });
-  const answers = [];
-  for (let i = 0; i < 31; i++) answers.push((await ask(i)).statusCode);
-  assert.deepEqual([answers.at(0), answers.at(29), answers.at(30)], [200, 200, 429]);
-  assert.equal((await ask(1, '203.0.113.8')).statusCode, 200, 'someone else is not affected');
+test('the log only holds problems, without a cookie, an address or what comes after the path', async () => {
+  const lines: string[] = [];
+  const { store, visitor } = await setup({ log: lines });
+  const ann = visitor();
+  await ann.get('/api/my-tests?note=private');
+  await ann.start('a');
+  assert.deepEqual(lines, [], 'ordinary requests leave no trace');
+
+  store.close();
+  const broken = await ann.get('/api/my-tests?note=private');
+  assert.deepEqual([broken.statusCode, broken.json()], [500, { error: 'Something went wrong on our side.' }]);
+  assert.match(lines.join(''), /"path":"\/api\/my-tests"/);
+  for (const secret of ['private', '203.0.113', ann.cookie() ?? '-'])
+    assert.ok(!lines.join('').includes(secret), secret);
 });
 
 test('errors never repeat internal details, and pages carry protective headers', async () => {
@@ -455,27 +309,13 @@ test('errors never repeat internal details, and pages carry protective headers',
   const missing = await app.inject({ url: '/api/nope' });
   assert.deepEqual([missing.statusCode, missing.json()], [404, { error: 'Not found.' }]);
   assert.match(String(missing.headers['content-security-policy']), /default-src 'self'/);
-  assert.equal((await app.inject({ url: '/api/health' })).statusCode, 200);
-});
-
-test('in development a token stands in for login, and production ignores it', async () => {
-  const dev = { NODE_ENV: 'development', WORKOS_API_KEY: '', DEV_ACCESS_TOKEN: 'a-long-development-token' };
-  const { app } = await setup({ env: dev });
-  const ask = (value: string) =>
-    app.inject({
-      method: 'POST',
-      url: '/api/scans',
-      headers: { authorization: `Bearer ${value}` },
-      payload: { package: 'x' },
-    });
-  assert.equal((await ask('a-long-development-token')).statusCode, 200);
-  assert.equal((await ask('wrong')).statusCode, 401);
-  assert.equal((await app.inject({ url: '/auth/login' })).statusCode, 503);
-
-  const production = await setup({ env: { DEV_ACCESS_TOKEN: 'a-long-development-token' } });
-  const refused = await production.app.inject({
-    url: '/api/dashboard',
-    headers: { authorization: 'Bearer a-long-development-token' },
+  const health = await app.inject({ url: '/api/health' });
+  assert.deepEqual(health.json(), {
+    ok: true,
+    database: true,
+    testMachines: { free: 1 },
+    unfinishedTests: 0,
   });
-  assert.equal(refused.statusCode, 401);
+  for (const gone of ['/api/admin', '/api/me', '/auth/login'])
+    assert.equal((await app.inject({ url: gone })).statusCode, 404, `${gone} is gone`);
 });

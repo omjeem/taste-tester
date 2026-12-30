@@ -7,12 +7,6 @@ const good: Env = {
   GEMINI_MODEL: 'some-model',
   SPRITES_TOKEN: 'token-value-that-must-stay-hidden',
   TEST_SPRITES: 'taste-test-1, taste-test-2',
-  ADMIN_EMAIL: 'Admin@Example.com',
-};
-const login: Env = {
-  WORKOS_CLIENT_ID: 'client_x',
-  WORKOS_API_KEY: 'sk_x',
-  WORKOS_COOKIE_PASSWORD: 'x'.repeat(32),
 };
 
 function problems(env: Env): string[] {
@@ -29,10 +23,8 @@ test('fills in defaults and tidies values', () => {
   const config = parseConfig(good);
   assert.equal(config.port, 3000);
   assert.equal(config.publicBaseUrl, 'http://localhost:3000');
-  assert.equal(config.dailyScanLimit, 10);
-  assert.equal(config.adminEmail, 'admin@example.com');
+  assert.deepEqual(config.dailyScans, { perVisitor: 10, forEveryone: 100 });
   assert.deepEqual(config.sprites.testSprites, ['taste-test-1', 'taste-test-2']);
-  assert.equal(config.login, null);
 });
 
 test('uses the connector without keeping any key when LLM_BASE_URL is set', () => {
@@ -57,8 +49,7 @@ test('fails at startup when neither a connector nor a key is set', () => {
 
 test('names every missing variable at once', () => {
   const text = problems({}).join('\n');
-  for (const name of ['GEMINI_MODEL', 'SPRITES_TOKEN', 'TEST_SPRITES', 'ADMIN_EMAIL'])
-    assert.match(text, new RegExp(name));
+  for (const name of ['GEMINI_MODEL', 'SPRITES_TOKEN', 'TEST_SPRITES']) assert.match(text, new RegExp(name));
 });
 
 test('never prints a value in an error', () => {
@@ -67,13 +58,12 @@ test('never prints a value in an error', () => {
     ...good,
     PORT: secret,
     PUBLIC_BASE_URL: secret,
-    ADMIN_EMAIL: secret,
-    WORKOS_COOKIE_PASSWORD: secret,
+    DAILY_SCAN_LIMIT: secret,
     KEEP_DIRTY: secret,
     TEST_SPRITES: secret,
     NODE_ENV: secret,
   }).join('\n');
-  assert.ok(text.includes('PORT') && text.includes('WORKOS_COOKIE_PASSWORD'));
+  assert.ok(text.includes('PORT') && text.includes('DAILY_SCAN_LIMIT'));
   assert.equal(text.includes(secret), false);
 });
 
@@ -84,10 +74,10 @@ test('refuses to treat the main Sprite as a test Sprite', () => {
   assert.equal(isTestSpriteName('taste-test-1'), true);
 });
 
-test('production needs login and a public address, and ignores the development token', () => {
-  const env = { ...good, NODE_ENV: 'production', DEV_ACCESS_TOKEN: 'a-long-development-token' };
-  assert.match(problems(env).join(), /WORKOS_API_KEY.*PUBLIC_BASE_URL/s);
-  const config = parseConfig({ ...env, ...login, PUBLIC_BASE_URL: 'https://example.com' });
-  assert.equal(config.devAccessToken, null);
-  assert.equal(config.login?.clientId, 'client_x');
+test('production needs a public address, and settings that are no longer used do no harm', () => {
+  const env = { ...good, NODE_ENV: 'production', ADMIN_EMAIL: 'not used', WORKOS_API_KEY: 'not-used-either' };
+  assert.match(problems(env).join(), /PUBLIC_BASE_URL is missing/);
+  const config = parseConfig({ ...env, PUBLIC_BASE_URL: 'https://example.com' });
+  assert.equal(config.production, true);
+  assert.doesNotMatch(JSON.stringify(config), /not.used/);
 });

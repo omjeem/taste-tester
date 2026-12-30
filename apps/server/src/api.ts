@@ -1,22 +1,23 @@
 import type { Config } from '@taste/config';
-import type { ScanRequest, Store, User } from '@taste/db';
+import type { LimitName, ScanLimits, SpriteStatus, Store } from '@taste/db';
 import { parsePackageSpec, verdict } from '@taste/shared';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { Auth } from './auth.ts';
+import type { Guard } from './guard.ts';
 import { type LiveUpdates, streamReport } from './live.ts';
-import { PRESET_RUN_EVERY_MS, PRESETS } from './presets.ts';
+import { PRESETS } from './presets.ts';
 import type { PackageInfo, Registry } from './registry.ts';
 import { RegistryError } from './registry.ts';
+import { scrambled } from './visitors.ts';
 import type { Worker } from './worker.ts';
 
 export type ApiParts = {
   config: Config;
   store: Store;
   registry: Registry;
-  worker: Pick<Worker, 'wake' | 'repair'>;
+  worker: Pick<Worker, 'wake'>;
   live: LiveUpdates;
-  auth: Auth;
+  guard: Guard;
 };
 
 /** A problem that the person who asked can understand. */
@@ -31,11 +32,16 @@ class Refused extends Error {
   }
 }
 
+/** The limits that are not in the settings. A deleted cookie makes a new visitor, but not a new address. */
+const PER_ADDRESS_A_DAY = 30;
+const UNFINISHED_AT_ONCE = 3;
+const WAITING_IN_TOTAL = 20;
+/** Requests that make us ask the npm registry count as ten, so one address can make 30 of them in a minute. */
+const EXPENSIVE = { config: { cost: 10 } };
+
 const PAGE_SIZE = 20;
 const newScan = z.object({ package: z.string().max(400), fresh: z.boolean().default(false) });
-const presetRun = z.object({ package: z.string().max(214) });
 const scanId = z.object({ id: z.string().regex(/^[a-z0-9]{10,20}$/) });
-const spriteName = z.object({ name: z.string().max(100) });
 const lookup = z.object({ package: z.string().max(400) });
 const oneReport = z.object({ package: z.string().max(214), version: z.string().max(100) });
 const packageList = z.object({
@@ -44,8 +50,22 @@ const packageList = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
 });
 
+/** Everything here is open to anyone. */
 export function addApi(app: FastifyInstance, parts: ApiParts): void {
-  const { config, store, registry, worker, live, auth } = parts;
+  const { config, store, registry, worker, live, guard } = parts;
+  const limits: ScanLimits = {
+    ...config.dailyScans,
+    perAddress: Math.max(PER_ADDRESS_A_DAY, config.dailyScans.perVisitor),
+    atOnce: UNFINISHED_AT_ONCE,
+    waiting: WAITING_IN_TOTAL,
+  };
+  const whyNot: Record<LimitName, string> = {
+    visitor: `You can start ${limits.perVisitor} new tests a day. Saved results do not count.`,
+    address: 'Too many new tests were started from your network today. Saved results still work.',
+    everyone: 'All visitors together have used up the new tests for today. Saved results still work.',
+    at_once: `${limits.atOnce} of your tests are not finished yet. Wait for one of them first.`,
+    waiting: 'Too many tests are waiting right now. Try again in a few minutes.',
+  };
 
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
     if (error instanceof Refused)
@@ -59,56 +79,29 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
       return reply.code(400).send({ error: 'That request was not understood.' });
     const status = error.statusCode ?? 500;
     if (status < 500) return reply.code(status).send({ error: error.message });
-    request.log.error(error);
+    request.log.error({ err: error, method: request.method, path: request.url.split('?')[0] });
     return reply.code(500).send({ error: 'Something went wrong on our side.' });
   });
 
-  const signedIn = async (request: FastifyRequest, reply: FastifyReply): Promise<User> => {
-    const user = await auth.user(request, reply);
-    if (!user) throw new Refused(401, 'Sign in first.', { code: 'sign_in' });
-    return user;
-  };
-  const admin = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
-    // A visitor gets the same answer as for a page that does not exist.
-    if (!auth.isAdmin(await auth.user(request, reply))) throw new Refused(404, 'Not found.');
-  };
   const find = async (text: string): Promise<PackageInfo> => {
     const spec = parsePackageSpec(text);
     if (!spec.ok) throw new Refused(400, spec.error, { code: 'bad_name' });
     return registry.find(spec.value);
   };
-  const ask = (info: PackageInfo, how: Pick<ScanRequest, 'trigger' | 'userId' | 'fresh' | 'dailyLimit'>) => {
-    const result = store.requestScan({
-      package: info.name,
-      version: info.version,
-      description: info.description,
-      publishedAt: info.publishedAt,
-      installScripts: info.installScripts,
-      demo: info.demo,
-      ...how,
-    });
-    if (result.kind === 'created') worker.wake();
-    return result;
-  };
-  const strict = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
 
-  // --- Anyone -------------------------------------------------------------
-
-  app.get('/api/me', async (request, reply) => {
-    const user = await auth.user(request, reply);
-    return {
-      user: user && { email: user.email, name: user.name, admin: auth.isAdmin(user) },
-      login: config.login !== null,
-      dailyLimit: config.dailyScanLimit,
-      usedToday: user ? store.startedToday(user.id) : 0,
-    };
+  /** For whoever runs this server: is the database there, and can the test machines be used? */
+  app.get('/api/health', async (_request, reply) => {
+    const database = store.healthy();
+    const testMachines: Partial<Record<SpriteStatus, number>> = {};
+    for (const { status } of store.sprites()) testMachines[status] = (testMachines[status] ?? 0) + 1;
+    const body = { ok: database, database, testMachines, unfinishedTests: store.runningOrQueued() };
+    return reply.code(database ? 200 : 503).send(body);
   });
 
-  /** What the command needs to sign someone in. The client ID is public. */
-  app.get('/api/cli', async () => ({ clientId: config.login?.clientId ?? null }));
+  // --- Reading results ----------------------------------------------------
 
   /** Finds the exact version and a saved result, without starting anything. */
-  app.get('/api/lookup', strict, async (request) => {
+  app.get('/api/lookup', EXPENSIVE, async (request) => {
     const info = await find(lookup.parse(request.query).package);
     return {
       package: info.name,
@@ -144,93 +137,46 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
     return report;
   });
 
-  app.get('/api/scans/:id/live', strict, async (request, reply) => {
+  app.get('/api/scans/:id/live', async (request, reply) => {
     const report = store.report(scanId.parse(request.params).id);
     if (!report) throw new Refused(404, 'There is no such test.');
+    const close = request.address === null ? () => {} : guard.openLiveView(request.address);
+    if (!close) throw new Refused(429, 'Too many live views are open from your address.');
+    reply.raw.on('close', close);
     reply.hijack();
     streamReport({ raw: reply.raw, store, live, report });
   });
 
-  app.get('/api/presets', async () => {
-    const last = store.lastPresetRun();
-    const nextRunAt = last === null ? 0 : last + PRESET_RUN_EVERY_MS;
-    return {
-      nextRunAt: nextRunAt > Date.now() ? nextRunAt : null,
-      presets: PRESETS.map((preset) => ({ ...preset, latest: store.latestOf(preset.package) })),
-    };
-  });
+  app.get('/api/presets', async () => ({
+    presets: PRESETS.map((preset) => ({ ...preset, latest: store.latestOf(preset.package) })),
+  }));
 
-  app.post('/api/presets/run', strict, async (request) => {
-    const wanted = presetRun.parse(request.body).package;
-    if (!PRESETS.some((preset) => preset.package === wanted))
-      throw new Refused(404, 'That is not one of our examples.');
-    const last = store.lastPresetRun();
-    if (last !== null && Date.now() < last + PRESET_RUN_EVERY_MS) {
-      throw new Refused(
-        429,
-        'An example was tested a moment ago. Look at its saved result, or try again later.',
-        {
-          retryAt: last + PRESET_RUN_EVERY_MS,
-        },
-      );
-    }
-    return ask(await find(wanted), { trigger: 'preset', userId: null, fresh: true, dailyLimit: null });
-  });
+  // --- This visitor -------------------------------------------------------
 
-  // --- Signed in ----------------------------------------------------------
+  app.get('/api/my-tests', async ({ visitor }) => ({
+    scans: store.scansFor(visitor),
+    usedToday: store.startedToday(visitor),
+    dailyLimit: limits.perVisitor,
+  }));
 
-  app.post('/api/scans', strict, async (request, reply) => {
-    const user = await signedIn(request, reply);
-    const wanted = newScan.parse(request.body);
-    const dailyLimit = auth.isAdmin(user) ? null : config.dailyScanLimit;
-    const result = ask(await find(wanted.package), {
-      trigger: 'user',
-      userId: user.id,
+  app.post('/api/scans', EXPENSIVE, async ({ body, visitor, address }) => {
+    const wanted = newScan.parse(body);
+    const info = await find(wanted.package);
+    const result = store.requestScan({
+      package: info.name,
+      version: info.version,
+      description: info.description,
+      publishedAt: info.publishedAt,
+      installScripts: info.installScripts,
+      demo: info.demo,
       fresh: wanted.fresh,
-      dailyLimit,
+      by: { visitor, address: address && scrambled(address), limits },
     });
     if (result.kind === 'limit') {
-      throw new Refused(429, `You can start ${result.limit} new tests a day. Saved results do not count.`, {
-        code: 'daily_limit',
-        retryAt: result.retryAt,
-      });
+      const { which, retryAt } = result;
+      throw new Refused(429, whyNot[which], { code: which, ...(retryAt && { retryAt }) });
     }
+    if (result.kind === 'created') worker.wake();
     return result;
-  });
-
-  app.get('/api/dashboard', async (request, reply) => {
-    const user = await signedIn(request, reply);
-    return {
-      scans: store.scansFor(user.id),
-      usedToday: store.startedToday(user.id),
-      dailyLimit: auth.isAdmin(user) ? null : config.dailyScanLimit,
-    };
-  });
-
-  // --- Admin --------------------------------------------------------------
-
-  app.get('/api/admin', async (request, reply) => {
-    await admin(request, reply);
-    return { scans: store.adminScans(), sprites: store.sprites() };
-  });
-
-  app.post('/api/admin/scans/:id/retry', async (request, reply) => {
-    await admin(request, reply);
-    if (!store.requeue(scanId.parse(request.params).id))
-      throw new Refused(409, 'Only a failed test can be tried again.');
-    worker.wake();
-    return { ok: true };
-  });
-
-  app.post('/api/admin/sprites/:name/reset', async (request, reply) => {
-    await admin(request, reply);
-    const { name } = spriteName.parse(request.params);
-    const sprite = store.sprite(name);
-    if (!sprite) throw new Refused(404, 'There is no such test machine.');
-    if (sprite.status === 'busy') throw new Refused(409, 'It is testing something right now.');
-    if (sprite.status === 'unprepared')
-      throw new Refused(409, sprite.lastError ?? 'It has not been prepared.');
-    await worker.repair(name);
-    return { sprite: store.sprite(name) };
   });
 }

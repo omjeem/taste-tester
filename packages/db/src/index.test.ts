@@ -2,9 +2,19 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Verdict } from '@taste/shared';
-import { type FinishedScan, type RequestResult, REUSE_FOR_MS, type ScanRequest, Store } from './index.ts';
+import {
+  type Asker,
+  type FinishedScan,
+  REUSE_FOR_MS,
+  type RequestResult,
+  type ScanLimits,
+  type ScanRequest,
+  Store,
+} from './index.ts';
+import { migrations } from './migrations.ts';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -16,11 +26,14 @@ const ask = (over: Partial<ScanRequest> = {}): ScanRequest => ({
   publishedAt: null,
   installScripts: [],
   demo: false,
-  trigger: 'user',
-  userId: null,
   fresh: false,
-  dailyLimit: null,
+  by: null,
   ...over,
+});
+const by = (visitor: string, address: string | null, limits: Partial<ScanLimits> = {}): Asker => ({
+  visitor,
+  address,
+  limits: { perVisitor: 99, perAddress: 99, forEveryone: 99, atOnce: 99, waiting: 99, ...limits },
 });
 const result = (verdict: Verdict): FinishedScan => ({
   installVerdict: verdict,
@@ -124,36 +137,100 @@ test('one Sprite runs one scan at a time, oldest first', () => {
   assert.equal(store.claimNext(NOW)?.scan.package, 'b');
 });
 
-test('counts only new scans towards the daily limit', () => {
+test('a visitor has a daily limit, and only new scans count', () => {
   const store = setup();
-  const user = store.saveUser({ workosUserId: 'w1', email: 'A@x.com', emailVerified: true, name: null }, NOW);
-  assert.equal(user.email, 'a@x.com');
-  const mine = (name: string, at: number) =>
-    store.requestScan(ask({ package: name, userId: user.id, dailyLimit: 2 }), at);
+  const mine = (name: string, at: number, who = 'v1') =>
+    store.requestScan(ask({ package: name, by: by(who, null, { perVisitor: 2 }) }), at);
   assert.equal(mine('a', NOW).kind, 'created');
   assert.equal(mine('a', NOW + 1).kind, 'joined');
   assert.equal(mine('b', NOW + 2).kind, 'created');
-  const blocked = mine('c', NOW + 3);
-  assert.deepEqual(blocked, { kind: 'limit', limit: 2, retryAt: NOW + DAY });
-  assert.equal(store.startedToday(user.id, NOW + 3), 2);
-  assert.equal(mine('c', NOW + DAY + 1).kind, 'created', 'a day later there is room again');
+  assert.deepEqual(mine('c', NOW + 3), { kind: 'limit', which: 'visitor', retryAt: NOW + DAY });
+  assert.equal(mine('a', NOW + 3).kind, 'joined', 'joining is still possible');
+  assert.equal(mine('c', NOW + 4, 'v2').kind, 'created', 'someone else is not affected');
+  assert.equal(store.startedToday('v1', NOW + 4), 2);
+  assert.equal(mine('d', NOW + DAY + 1).kind, 'created', 'a day later there is room again');
+  assert.equal(mine('e', NOW + DAY + 1).kind, 'limit', 'but only for one: the second one still counts');
+});
+
+test('deleting the cookie does not help, because the address has a limit too', () => {
+  const store = setup();
+  const start = (n: number, address: string | null) =>
+    store.requestScan(ask({ package: `p${n}`, by: by(`v${n}`, address, { perAddress: 3 }) }), NOW + n);
+  for (const n of [1, 2, 3]) assert.equal(start(n, 'home').kind, 'created');
+  assert.deepEqual(start(4, 'home'), { kind: 'limit', which: 'address', retryAt: NOW + 1 + DAY });
+  assert.equal(start(5, 'office').kind, 'created');
+  for (const n of [6, 7, 8, 9]) assert.equal(start(n, null).kind, 'created', 'unknown is not one address');
+});
+
+test('all visitors together have a daily limit, and our own scripts have none', () => {
+  const store = setup();
+  const start = (n: number, asker: Asker | null) =>
+    store.requestScan(ask({ package: `p${n}`, by: asker }), NOW + n);
+  assert.equal(start(1, null).kind, 'created');
+  for (const n of [2, 3]) assert.equal(start(n, by(`v${n}`, `a${n}`, { forEveryone: 2 })).kind, 'created');
+  const over = start(4, by('v4', 'a4', { forEveryone: 2 }));
+  assert.deepEqual(over, { kind: 'limit', which: 'everyone', retryAt: NOW + 2 + DAY });
+  assert.equal(start(5, null).kind, 'created');
+});
+
+test('nobody can fill the queue alone, and the queue has an end', () => {
+  const store = setup();
+  const start = (n: number, who: Asker) => store.requestScan(ask({ package: `p${n}`, by: who }), NOW + n);
+  const two = { atOnce: 2 };
+  assert.equal(start(1, by('v1', 'home', two)).kind, 'created');
+  assert.equal(start(2, by('v2', 'home', two)).kind, 'created');
+  const tooMany = { kind: 'limit', which: 'at_once', retryAt: null };
+  assert.deepEqual(start(3, by('v3', 'home', two)), tooMany, 'the same address with another cookie');
+  assert.deepEqual(start(3, by('v1', 'office', { atOnce: 1 })), tooMany, 'the same cookie elsewhere');
+  const first = store.claimNext(NOW);
+  store.finishScan(first?.scan.id ?? '', result('green'), NOW);
+  assert.equal(start(4, by('v3', 'home', two)).kind, 'created', 'one has finished');
+  assert.equal(start(5, by('v5', 'x', { waiting: 3 })).kind, 'created');
+  const full = start(6, by('v6', 'y', { waiting: 3 }));
+  assert.deepEqual(full, { kind: 'limit', which: 'waiting', retryAt: null });
 });
 
 test('public reports never show who asked', () => {
   const store = setup();
-  const user = store.saveUser(
-    { workosUserId: 'w1', email: 'private@x.com', emailVerified: true, name: 'P' },
-    NOW,
-  );
-  const id = finished(store, 'green', NOW, { userId: user.id });
+  const id = finished(store, 'green', NOW, { by: by('secret-visitor', 'secret-address') });
   const visible = JSON.stringify([
     store.report(id),
     store.packages({ page: 1, pageSize: 5 }),
     store.latest('ms', '2.1.3'),
+    store.scansFor('secret-visitor'),
   ]);
-  assert.equal(visible.includes('private@x.com') || visible.includes(user.id), false);
-  assert.deepEqual(store.adminScans()[0]?.requestedBy, ['private@x.com']);
-  assert.equal(store.scansFor(user.id)[0]?.id, id);
+  assert.doesNotMatch(visible, /secret/);
+  assert.deepEqual(
+    store.scansFor('secret-visitor').map((scan) => scan.id),
+    [id],
+  );
+  assert.deepEqual(store.scansFor('someone-else'), []);
+});
+
+test('an older database keeps its results and forgets the accounts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'taste-db-'));
+  try {
+    const path = join(dir, 'taste.db');
+    const old = new DatabaseSync(path);
+    old.exec(`PRAGMA foreign_keys = ON; ${migrations[0]} ${migrations[1]} PRAGMA user_version = 2;
+      INSERT INTO users VALUES ('u1', 'w1', 'person@example.com', 1, 'P', 1);
+      INSERT INTO scans (id, package, version, rules_version, status, trigger, verdict, created_at, finished_at)
+        VALUES ('s1', 'ms', '2.1.3', 1, 'done', 'user', 'red', ${NOW}, ${NOW});
+      INSERT INTO steps (scan_id, phase, tool, reason, duration_ms) VALUES ('s1', 'install', 'install', 'r', 1);
+      INSERT INTO user_scans VALUES ('u1', 's1', ${NOW}, 1);
+      INSERT INTO sprites (name, status, clean_checkpoint_id, updated_at) VALUES ('taste-test-1', 'free', 'c1', 1);`);
+    old.close();
+    const store = new Store(path, 1);
+    assert.equal(store.report(store.latest('ms', '2.1.3')?.id ?? '')?.steps.length, 1);
+    assert.equal(store.sprite('taste-test-1')?.cleanCheckpointId, 'c1');
+    assert.equal(store.requestScan(ask({ fresh: true, by: by('v1', null) }), NOW).kind, 'created');
+    store.close();
+    const reader = new DatabaseSync(path);
+    assert.doesNotMatch(JSON.stringify(reader.prepare('SELECT sql FROM sqlite_master').all()), /user|email/);
+    reader.close();
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test('lists the newest scan per version, with search, filter and pages', () => {

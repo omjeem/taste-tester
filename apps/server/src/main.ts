@@ -9,7 +9,6 @@ import { LiveUpdates } from './live.ts';
 import { cached, createRegistry } from './registry.ts';
 import { Scanner } from './scanner.ts';
 import { Worker } from './worker.ts';
-import { createWorkos } from './workos.ts';
 
 try {
   const config = loadConfig();
@@ -34,9 +33,7 @@ try {
     keepDirty: config.keepDirty,
     keepAwake: createKeepAwake(),
   });
-  const workos = config.login && createWorkos({ login: config.login, store });
-  if (!workos) console.log('Login is off: WORKOS_API_KEY and WORKOS_COOKIE_PASSWORD are not set.');
-  const app = await buildApp({ config, store, registry, worker, live, workos });
+  const app = await buildApp({ config, store, registry, worker, live });
 
   const stop = async () => {
     // A scan that is cut off here is tried again after the next start.

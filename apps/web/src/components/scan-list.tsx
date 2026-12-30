@@ -1,5 +1,4 @@
 import { packagePath, type ScanSummary } from '@taste/shared';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ago } from '../lib/time.ts';
 import { ResultTag } from './verdict.tsx';
@@ -16,13 +15,7 @@ export function DemoLabel() {
   );
 }
 
-export function ScanList({
-  scans,
-  extra,
-}: {
-  scans: ScanSummary[];
-  extra?: (scan: ScanSummary) => ReactNode;
-}) {
+export function ScanList({ scans }: { scans: ScanSummary[] }) {
   return (
     <ul className="card divide-y divide-rim">
       {scans.map((scan) => (
@@ -48,7 +41,6 @@ export function ScanList({
           <span className="text-base text-ink-soft sm:w-32 sm:text-right">
             {ago(scan.finishedAt ?? scan.createdAt)}
           </span>
-          {extra && <div className="relative basis-full">{extra(scan)}</div>}
         </li>
       ))}
     </ul>

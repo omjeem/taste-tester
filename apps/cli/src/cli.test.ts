@@ -1,16 +1,25 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ScanReport, Verdict } from '@taste/shared';
-import { plain } from './print.ts';
+import { plain, until } from './print.ts';
 import { run, type World } from './run.ts';
-import { checkServer } from './session.ts';
+import { checkServer } from './settings.ts';
 
 const NOW = 1_800_000_000_000;
-const jwt = (expiresIn: number) =>
-  `h.${Buffer.from(JSON.stringify({ exp: NOW / 1000 + expiresIn })).toString('base64url')}.s`;
+const SERVER = 'https://taste.test';
+/** Cookies look like this: 22 letters, digits, dashes or underscores. */
+const cookie = (letter: string) => letter.repeat(22);
 
 function report(verdict: Verdict | null, over: Partial<ScanReport> = {}): ScanReport {
   return {
@@ -47,31 +56,29 @@ type Options = {
   /** Answers to polling, one after another. */
   polls?: (ScanReport | Error)[];
   answer?: boolean | null;
-  tokens?: { accessToken: string; refreshToken: string } | null;
-  /** Access tokens that the server accepts. */
-  accepts?: string[];
-  workos?: (form: URLSearchParams) => [number, object];
+  home?: string;
+  /** What ~/.taste/config.json holds before the command runs. */
+  config?: string;
+  server?: string;
+  /** How the server answers when a new test is asked for. */
+  refuses?: { status: number; body: object };
   npmExit?: number;
 };
 
 /** Runs the real command against a pretend server. */
 async function taste(argv: string[], options: Options = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'taste-cli-'));
-  const tokens =
-    options.tokens === undefined ? { accessToken: jwt(300), refreshToken: 'r1' } : options.tokens;
+  const home = options.home ?? mkdtempSync(join(tmpdir(), 'taste-cli-'));
   const config = join(home, '.taste', 'config.json');
-  mkdirSync(join(home, '.taste'));
-  writeFileSync(
-    config,
-    JSON.stringify({ server: 'https://taste.test', clientId: 'client_1', ...(tokens && { tokens }) }),
-  );
+  if (options.config !== undefined) {
+    mkdirSync(join(home, '.taste'));
+    writeFileSync(config, options.config);
+  }
   const out: string[] = [];
   const err: string[] = [];
   const statuses: string[] = [];
   const asked: string[] = [];
   const npm: string[][] = [];
-  const requests: { path: string; body: Record<string, unknown> | null; token: string | null }[] = [];
-  const pages: string[] = [];
+  const requests: { path: string; body: Record<string, unknown> | null; cookie: string | null }[] = [];
   const waits: number[] = [];
   let clock = NOW;
   const polls = [...(options.polls ?? [])];
@@ -79,6 +86,7 @@ async function taste(argv: string[], options: Options = {}) {
   const world: World = {
     argv,
     home,
+    server: options.server ?? SERVER,
     version: 'test',
     style: { color: false },
     out: (line) => out.push(line),
@@ -95,7 +103,6 @@ async function taste(argv: string[], options: Options = {}) {
       npm.push(args);
       return options.npmExit ?? 0;
     },
-    openPage: (url) => pages.push(url),
     now: () => clock,
     sleep: async (ms) => {
       waits.push(ms);
@@ -103,27 +110,31 @@ async function taste(argv: string[], options: Options = {}) {
     },
     fetch: async (url, init) => {
       const { origin, pathname } = new URL(String(url));
-      if (origin === 'https://api.workos.com') {
-        const [status, body] = options.workos?.(init?.body as URLSearchParams) ?? [500, {}];
-        return Response.json(body, { status });
-      }
-      assert.equal(origin, 'https://taste.test');
-      const token = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '') ?? null;
-      requests.push({ path: pathname, body: init?.body ? JSON.parse(String(init.body)) : null, token });
-      const known = token !== null && (options.accepts?.includes(token) ?? true);
-      if (pathname === '/api/cli') return Response.json({ clientId: 'client_1' });
-      if (pathname === '/api/me') return Response.json({ user: known ? { email: 'dev@example.com' } : null });
+      assert.equal(origin, options.server ?? SERVER);
+      const sent = new Headers(init?.headers).get('cookie');
+      requests.push({
+        path: pathname,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+        cookie: sent,
+      });
+      // Like the real server: whoever comes without a cookie gets one.
+      const headers = new Headers();
+      if (!sent) headers.append('set-cookie', `taste_visitor=${cookie('n')}; Path=/; HttpOnly`);
       if (pathname === '/api/lookup') {
         const first = options.saved ?? polls.find((poll): poll is ScanReport => !(poll instanceof Error));
-        return Response.json({
+        const found = {
           package: first?.package ?? 'cool-dates',
           version: first?.version ?? '1.2.0',
           saved: options.saved ?? null,
-        });
+        };
+        return Response.json(found, { headers });
       }
       if (pathname === '/api/scans') {
-        if (!known) return Response.json({ error: 'Sign in first.' }, { status: 401 });
-        return Response.json({ kind: 'created', scan: { id: 'scan1' } });
+        const { status, body } = options.refuses ?? {
+          status: 200,
+          body: { kind: 'created', scan: { id: 'scan1' } },
+        };
+        return Response.json(body, { status, headers });
       }
       const next =
         options.saved && polls.length === 0 ? options.saved : polls.length > 1 ? polls.shift() : polls[0];
@@ -132,9 +143,7 @@ async function taste(argv: string[], options: Options = {}) {
     },
   };
   const exit = await run(world);
-  const saved = JSON.parse(readFileSync(config, 'utf8')) as {
-    tokens?: { accessToken: string; refreshToken: string };
-  };
+  const saved = existsSync(config) ? (JSON.parse(readFileSync(config, 'utf8')) as object) : null;
   return {
     exit,
     out: out.join('\n'),
@@ -143,7 +152,6 @@ async function taste(argv: string[], options: Options = {}) {
     asked,
     npm,
     requests,
-    pages,
     waits,
     config,
     saved,
@@ -260,16 +268,59 @@ test('check: polls every two seconds, survives a lost answer and stops at the en
   assert.equal(gone.exit, 2, 'it gives up when the server stays silent');
 });
 
-test('saved results need no login, new tests do', async () => {
-  assert.equal((await taste(['check', 'cool-dates'], { saved: report('green'), tokens: null })).exit, 0);
-  for (const argv of [
-    ['check', 'cool-dates'],
-    ['add', 'cool-dates', '--fresh'],
+test('keeps the cookie of each server, in a file that only its owner can read', async () => {
+  const first = await taste(['check', 'cool-dates'], { polls: [report('green')] });
+  assert.equal(first.exit, 0);
+  assert.deepEqual(
+    first.requests.map((request) => request.cookie),
+    [null, `taste_visitor=${cookie('n')}`, `taste_visitor=${cookie('n')}`],
+    'sent from the second request on',
+  );
+  assert.deepEqual(first.saved, { visitors: { [SERVER]: cookie('n') } });
+  assert.equal(statSync(first.config).mode & 0o777, 0o600);
+
+  const visitors = { [SERVER]: cookie('a'), 'https://other.test': cookie('b') };
+  const known = await taste(['check', 'x'], {
+    saved: report('green'),
+    config: JSON.stringify({ visitors }),
+    server: 'https://other.test',
+  });
+  assert.equal(known.requests[0]?.cookie, `taste_visitor=${cookie('b')}`, 'never the one of another server');
+});
+
+test('an odd or old settings file is no problem, and neither is a folder without write access', async () => {
+  for (const config of [
+    '',
+    'nonsense',
+    '[]',
+    'null',
+    '{"visitors":5}',
+    `{"visitors":{"${SERVER}":"a b;c"}}`,
   ]) {
-    const result = await taste(argv, { tokens: null, polls: [report('green')] });
-    assert.deepEqual([result.exit, result.npm], [2, []]);
-    assert.match(result.err, /taste login/);
+    const result = await taste(['check', 'cool-dates'], { saved: report('green'), config });
+    assert.deepEqual([result.exit, result.requests[0]?.cookie], [0, null], config);
   }
+  const old = await taste(['check', 'cool-dates'], {
+    saved: report('green'),
+    config: '{"server":"https://old.test","tokens":{"accessToken":"secret","refreshToken":"secret"}}',
+  });
+  assert.doesNotMatch(readFileSync(old.config, 'utf8'), /secret|token/, 'what earlier versions kept is gone');
+
+  const locked = mkdtempSync(join(tmpdir(), 'taste-cli-'));
+  chmodSync(locked, 0o500);
+  const result = await taste(['check', 'cool-dates'], { saved: report('green'), home: locked });
+  assert.deepEqual([result.exit, result.saved], [0, null]);
+});
+
+test('a limit is explained, and nothing is installed', async () => {
+  const body = { error: 'You can start 10 new tests a day.', code: 'visitor', retryAt: NOW + 5 * 3_600_000 };
+  const result = await taste(['add', 'cool-dates'], { refuses: { status: 429, body }, answer: true });
+  assert.deepEqual([result.exit, result.npm, result.asked], [2, [], []]);
+  assert.equal(result.err, 'You can start 10 new tests a day. You can start another one in 5 hours.');
+  assert.deepEqual(
+    [until(NOW + 1, NOW), until(NOW + 89 * 60_000, NOW), until(NOW + 23.6 * 3_600_000, NOW)],
+    ['in 1 minute', 'in 89 minutes', 'in 24 hours'],
+  );
 });
 
 test('--json prints one line for a program', async () => {
@@ -279,99 +330,6 @@ test('--json prints one line for a program', async () => {
     [parsed.verdict, parsed.saved, parsed.url],
     ['green', true, 'https://taste.test/packages/cool-dates/1.2.0'],
   );
-});
-
-test('login: shows a code, waits politely and keeps the tokens private', async () => {
-  const answers: [number, object][] = [
-    [
-      200,
-      {
-        device_code: 'dc',
-        user_code: 'ABCD-EFGH',
-        verification_uri: 'https://login.test/device',
-        verification_uri_complete: 'https://login.test/device?c=1',
-        expires_in: 300,
-        interval: 5,
-      },
-    ],
-    [400, { error: 'authorization_pending' }],
-    [400, { error: 'slow_down' }],
-    [200, { access_token: 'a1', refresh_token: 'r1' }],
-  ];
-  const forms: string[] = [];
-  const result = await taste(['login'], {
-    tokens: null,
-    workos: (form) => {
-      forms.push(form.toString());
-      return answers.shift() ?? [500, {}];
-    },
-  });
-  assert.equal(result.exit, 0);
-  assert.match(result.out, /https:\/\/login\.test\/device\n.*ABCD-EFGH\nSigned in as dev@example\.com\./);
-  assert.deepEqual(result.waits, [5000, 5000, 10_000]);
-  assert.deepEqual(result.pages, ['https://login.test/device?c=1']);
-  assert.deepEqual(result.saved.tokens, { accessToken: 'a1', refreshToken: 'r1' });
-  assert.equal(statSync(result.config).mode & 0o777, 0o600);
-  assert.doesNotMatch(forms.join(), /secret|api_key/);
-});
-
-test('login: a refused or expired code signs nobody in', async () => {
-  const device = {
-    device_code: 'dc',
-    user_code: 'A',
-    verification_uri: 'https://x.test',
-    expires_in: 12,
-    interval: 5,
-  };
-  for (const [error, message] of [
-    ['access_denied', /refused/],
-    ['expired_token', /expired/],
-    ['authorization_pending', /expired/],
-  ] as const) {
-    let first = true;
-    const result = await taste(['login'], {
-      tokens: null,
-      workos: () => {
-        const answer: [number, object] = first ? [200, device] : [400, { error }];
-        first = false;
-        return answer;
-      },
-    });
-    assert.equal(result.exit, 2);
-    assert.match(result.err, message);
-    assert.equal(result.saved.tokens, undefined);
-  }
-});
-
-test('tokens are renewed when they run out or are refused, and removed when the session is over', async () => {
-  const renewed: [number, object] = [200, { access_token: 'new', refresh_token: 'r2' }];
-  for (const accessToken of [jwt(5), jwt(3000)]) {
-    const result = await taste(['whoami'], {
-      tokens: { accessToken, refreshToken: 'r1' },
-      accepts: ['new'],
-      workos: () => renewed,
-    });
-    if (accessToken === jwt(5))
-      assert.deepEqual(result.saved.tokens, { accessToken: 'new', refreshToken: 'r2' });
-  }
-  const refused = await taste(['check', 'cool-dates'], {
-    polls: [report('green')],
-    accepts: ['new'],
-    workos: () => renewed,
-  });
-  assert.deepEqual([refused.exit, refused.saved.tokens?.accessToken], [0, 'new']);
-  const over = await taste(['check', 'cool-dates'], {
-    polls: [report('green')],
-    accepts: [],
-    workos: () => [400, {}],
-  });
-  assert.deepEqual([over.exit, over.saved.tokens], [2, undefined]);
-  assert.match(over.err, /taste login/);
-});
-
-test('logout forgets the tokens', async () => {
-  const result = await taste(['logout']);
-  assert.deepEqual([result.exit, result.saved.tokens], [0, undefined]);
 });
 
 test('text from a package cannot control the terminal', async () => {
@@ -402,6 +360,8 @@ test('bad names, commands and servers are refused before anything is sent', asyn
     ['add', 'https://evil.com/x.tgz'],
     ['check', 'a', 'b'],
     ['nope'],
+    ['login'],
+    ['check', 'x', '--server', 'http://example.com'],
     ['check', 'x', '--what'],
   ]) {
     const result = await taste(argv);

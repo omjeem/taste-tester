@@ -1,5 +1,7 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from 'react';
-import { ApiError, get, type Me, type ScanReport } from './api.ts';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { ApiError, get, type ScanReport, startScan } from './api.ts';
+import { until } from './time.ts';
 
 export type Loaded<T> = { data: T | null; error: ApiError | null; loading: boolean; reload: () => void };
 
@@ -28,13 +30,6 @@ export function useApi<T>(path: string | null): Loaded<T> {
   return { data: state.data, error: state.error, loading: path !== null && state.path !== path, reload };
 }
 
-const Account = createContext<Loaded<Me>>({ data: null, error: null, loading: true, reload: () => {} });
-
-export function AccountProvider({ children }: { children: ReactNode }) {
-  return <Account value={useApi<Me>('/api/me')}>{children}</Account>;
-}
-export const useAccount = () => useContext(Account);
-
 export function useTitle(title: string) {
   useEffect(() => {
     document.title = title === 'TasteTester' ? title : `${title} · TasteTester`;
@@ -53,6 +48,7 @@ export function useLiveReport(id: string): {
   loading: boolean;
 } {
   const saved = useApi<ScanReport>(`/api/scans/${id}`);
+  const { reload } = saved;
   const [live, setLive] = useState<ScanReport | null>(null);
   const over = isOver(saved.data);
   const known = saved.data !== null;
@@ -63,11 +59,49 @@ export function useLiveReport(id: string): {
     source.addEventListener('report', (event) => setLive(JSON.parse(event.data) as ScanReport));
     // Closing at once matters: an open connection keeps the server awake.
     source.addEventListener('end', () => source.close());
-    return () => source.close();
-  }, [id, known, over]);
+    // The browser connects again by itself, unless the server said no. Then ask every few seconds instead.
+    let timer: number | undefined;
+    source.addEventListener('error', () => {
+      if (source.readyState === EventSource.CLOSED) timer ??= window.setInterval(reload, 5000);
+    });
+    return () => {
+      source.close();
+      window.clearInterval(timer);
+    };
+  }, [id, known, over, reload]);
 
   const report = live?.id === id ? live : saved.data?.id === id ? saved.data : null;
   return { report, error: saved.error, loading: saved.loading };
 }
 
-export { ApiError };
+/** Starts a new test and gives the address of its live view. */
+export const startTest = async (name: string, fresh = false): Promise<string> =>
+  `/scans/${(await startScan(name, fresh)).scan.id}`;
+
+/** Goes to a page that first has to be asked for, or says in words why that did not work. */
+export function useGo() {
+  const navigate = useNavigate();
+  const [state, setState] = useState<{ busy: boolean; problem: string | null }>(IDLE);
+  const go = useCallback(
+    async (where: () => Promise<string>) => {
+      setState({ busy: true, problem: null });
+      try {
+        navigate(await where());
+        setState(IDLE);
+      } catch (error) {
+        setState({ busy: false, problem: explain(error) });
+      }
+    },
+    [navigate],
+  );
+  const clear = useCallback(() => setState((now) => (now.problem === null ? now : IDLE)), []);
+  return { ...state, go, clear };
+}
+const IDLE = { busy: false, problem: null };
+
+/** The server's own words, and when there is room for a new test again. */
+function explain(error: unknown): string {
+  if (!(error instanceof ApiError)) return 'Something went wrong.';
+  const waits = error.retryAt !== null && error.code !== 'too_many_requests';
+  return error.message + (waits ? ` You can start another one ${until(error.retryAt ?? 0)}.` : '');
+}

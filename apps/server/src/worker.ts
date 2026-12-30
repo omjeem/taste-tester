@@ -2,7 +2,7 @@ import type { SpriteRow, Store } from '@taste/db';
 import { type Sandbox, SandboxError } from '@taste/sandbox';
 import type { ScanReport } from '@taste/shared';
 import { RegistryError } from './registry.ts';
-import { ScanProblem, type Scanner } from './scanner.ts';
+import { type Scanner, ScanProblem } from './scanner.ts';
 
 export type WorkerParts = {
   store: Store;
@@ -90,14 +90,6 @@ export class Worker {
   stop(): void {
     this.#stopped = true;
     if (this.#timer) clearInterval(this.#timer);
-  }
-
-  /** For the admin page: tries to make a Sprite usable again. */
-  async repair(name: string): Promise<void> {
-    const sprite = this.#parts.store.sprite(name);
-    if (!sprite || sprite.status === 'busy' || sprite.status === 'unprepared') return;
-    await this.#clean(sprite);
-    this.wake();
   }
 
   async #work(scan: ScanReport, sprite: SpriteRow): Promise<void> {

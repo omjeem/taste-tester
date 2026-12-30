@@ -14,6 +14,7 @@ let statusShown = false;
 process.exitCode = await run({
   argv: process.argv.slice(2),
   home: homedir(),
+  server: process.env.TASTE_SERVER,
   version: typeof TASTE_VERSION === 'string' ? TASTE_VERSION : 'dev',
   style: { color: process.stdout.isTTY === true && !process.env.NO_COLOR },
   fetch,
@@ -48,12 +49,4 @@ process.exitCode = await run({
       child.on('error', () => resolve(127));
       child.on('close', (code) => resolve(code ?? 1));
     }),
-  openPage(url) {
-    if (!interactive) return;
-    const [command, ...args] =
-      process.platform === 'darwin' ? ['open', url] : windows ? ['explorer', url] : ['xdg-open', url];
-    spawn(command ?? 'open', args, { stdio: 'ignore', detached: true })
-      .on('error', () => {})
-      .unref();
-  },
 });

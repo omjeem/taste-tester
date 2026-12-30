@@ -36,10 +36,8 @@ for (const text of wanted.length > 0 ? wanted : Object.keys(expected)) {
   const asked = store.requestScan({
     ...info,
     package: info.name,
-    trigger: 'admin',
-    userId: null,
     fresh: true,
-    dailyLimit: null,
+    by: null,
   });
   if (asked.kind !== 'limit') ids.push(asked.scan.id);
 }

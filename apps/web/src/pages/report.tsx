@@ -1,12 +1,10 @@
-import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import { CopyLine } from '../components/copy.tsx';
 import { ReportView } from '../components/report-view.tsx';
 import { ScanBox } from '../components/scan-box.tsx';
 import { Loading, Notice, Problem } from '../components/states.tsx';
-import { ApiError, type ScanReport, startScan } from '../lib/api.ts';
-import { useAccount, useApi, useTitle } from '../lib/hooks.tsx';
-import { until } from '../lib/time.ts';
+import type { ScanReport } from '../lib/api.ts';
+import { startTest, useApi, useGo, useTitle } from '../lib/hooks.tsx';
 import { NotFoundPage } from './not-found.tsx';
 
 /** The lasting address of a result: /packages/name/version, also for @scope/name. */
@@ -57,32 +55,16 @@ export function ReportPage() {
 }
 
 function Again({ report }: { report: ScanReport }) {
-  const { data: me } = useAccount();
-  const navigate = useNavigate();
-  const [state, setState] = useState<{ busy: boolean; problem: string | null }>({
-    busy: false,
-    problem: null,
-  });
-  if (!me?.user) return null;
-  const again = async () => {
-    setState({ busy: true, problem: null });
-    try {
-      const asked = await startScan(`${report.package}@${report.version}`, true);
-      navigate(`/scans/${asked.scan.id}`);
-    } catch (error) {
-      const problem = error instanceof ApiError ? error : null;
-      const when = problem?.retryAt ? ` Try again ${until(problem.retryAt)}.` : '';
-      setState({ busy: false, problem: (problem?.message ?? 'That did not work.') + when });
-    }
-  };
+  const { busy, problem, go } = useGo();
+  const again = () => go(() => startTest(`${report.package}@${report.version}`, true));
   return (
     <>
-      <button type="button" className="button-quiet" onClick={again} disabled={state.busy}>
-        {state.busy ? 'Starting' : 'Test it again'}
+      <button type="button" className="button-quiet" onClick={again} disabled={busy}>
+        {busy ? 'Starting' : 'Test it again'}
       </button>
-      {state.problem && (
+      {problem && (
         <span role="alert" className="font-semibold text-paprika">
-          {state.problem}
+          {problem}
         </span>
       )}
     </>

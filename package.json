@@ -20,7 +20,8 @@
     "format": "biome format --write .",
     "start": "npm run start --workspace @taste/server",
     "sandbox:prepare": "npm run prepare-sandbox --workspace @taste/server --",
-    "test:e2e": "npm run e2e --workspace @taste/server"
+    "test:e2e": "npm run e2e --workspace @taste/server",
+    "backup": "npm run backup --workspace @taste/server --"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",

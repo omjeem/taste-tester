@@ -9,8 +9,6 @@ export type LlmConfig =
   | { kind: 'connector'; baseUrl: string; model: string }
   | { kind: 'direct'; baseUrl: string; model: string; apiKey: string };
 
-export type LoginConfig = { clientId: string; apiKey: string; cookiePassword: string };
-
 export type Config = {
   production: boolean;
   port: number;
@@ -18,12 +16,8 @@ export type Config = {
   databasePath: string;
   llm: LlmConfig;
   sprites: { apiBaseUrl: string; token: string; testSprites: string[] };
-  /** Null only in development, before the WorkOS keys are filled in. */
-  login: LoginConfig | null;
-  /** Lets a developer start scans before login is set up. Always null in production. */
-  devAccessToken: string | null;
-  adminEmail: string;
-  dailyScanLimit: number;
+  /** New scans in 24 hours, for one visitor and for all visitors together. */
+  dailyScans: { perVisitor: number; forEveryone: number };
   /** Debug only: skip the reset after a scan. The reset before a scan always happens. */
   keepDirty: boolean;
 };
@@ -60,12 +54,8 @@ const schema = z.object({
     error: 'is missing. Create one in the Fly.io dashboard under Sprites > Tokens.',
   }),
   TEST_SPRITES: z.string({ error: `is missing. Example: ${TEST_SPRITE_PREFIX}1` }),
-  WORKOS_CLIENT_ID: z.string().optional(),
-  WORKOS_API_KEY: z.string().optional(),
-  WORKOS_COOKIE_PASSWORD: z.string().min(32, 'must have at least 32 characters.').optional(),
-  DEV_ACCESS_TOKEN: z.string().min(16, 'must have at least 16 characters.').optional(),
-  ADMIN_EMAIL: z.email({ error: 'is missing or is not an email address.' }),
   DAILY_SCAN_LIMIT: z.coerce.number().int().min(1).max(1000).default(10),
+  DAILY_SCAN_LIMIT_TOTAL: z.coerce.number().int().min(1).max(10_000).default(100),
   KEEP_DIRTY: z.enum(['0', '1', 'true', 'false']).default('0'),
 });
 
@@ -102,11 +92,8 @@ export function parseConfig(env: Env): Config {
   }
 
   const production = filled.NODE_ENV === 'production';
-  const loginNames = ['WORKOS_CLIENT_ID', 'WORKOS_API_KEY', 'WORKOS_COOKIE_PASSWORD'] as const;
-  const missingLogin = loginNames.filter((name) => !filled[name]);
-  if (production) {
-    for (const name of missingLogin) problems.push(`${name} is missing. Login is required in production.`);
-    if (!filled.PUBLIC_BASE_URL) problems.push('PUBLIC_BASE_URL is missing. It is required in production.');
+  if (production && !filled.PUBLIC_BASE_URL) {
+    problems.push('PUBLIC_BASE_URL is missing. It is required in production.');
   }
 
   if (!parsed.success || problems.length > 0) throw new ConfigError(problems);
@@ -119,17 +106,7 @@ export function parseConfig(env: Env): Config {
     databasePath: value.DATABASE_PATH,
     llm: chooseLlm(value),
     sprites: { apiBaseUrl: value.SPRITES_API_BASE_URL, token: value.SPRITES_TOKEN.trim(), testSprites },
-    login:
-      value.WORKOS_CLIENT_ID && value.WORKOS_API_KEY && value.WORKOS_COOKIE_PASSWORD
-        ? {
-            clientId: value.WORKOS_CLIENT_ID,
-            apiKey: value.WORKOS_API_KEY,
-            cookiePassword: value.WORKOS_COOKIE_PASSWORD,
-          }
-        : null,
-    devAccessToken: production ? null : (value.DEV_ACCESS_TOKEN ?? null),
-    adminEmail: value.ADMIN_EMAIL.toLowerCase(),
-    dailyScanLimit: value.DAILY_SCAN_LIMIT,
+    dailyScans: { perVisitor: value.DAILY_SCAN_LIMIT, forEveryone: value.DAILY_SCAN_LIMIT_TOTAL },
     keepDirty: value.KEEP_DIRTY === '1' || value.KEEP_DIRTY === 'true',
   };
 }
@@ -167,7 +144,7 @@ function chooseLlm(value: {
 }
 
 function readable(issue: z.core.$ZodIssue): string {
-  if (/^(is missing|must have)/.test(issue.message)) return issue.message;
+  if (/^is missing/.test(issue.message)) return issue.message;
   return 'has a value that is not allowed.';
 }
 

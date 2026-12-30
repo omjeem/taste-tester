@@ -55,10 +55,8 @@ async function scan(
     publishedAt: pkg.publishedAt,
     installScripts: pkg.installScripts,
     demo: pkg.demo,
-    trigger: 'user',
-    userId: null,
     fresh: false,
-    dailyLimit: null,
+    by: null,
   });
   assert.equal(asked.kind, 'created');
   await worker.start();
@@ -234,10 +232,8 @@ test('after a restart, interrupted scans are tried once more and Sprites are cle
   const asked = store.requestScan({
     ...base,
     package: 'thing',
-    trigger: 'user',
-    userId: null,
     fresh: false,
-    dailyLimit: null,
+    by: null,
   });
   store.claimNext(); // The server stops here, in the middle of the scan.
 
@@ -262,10 +258,8 @@ test('after a restart, interrupted scans are tried once more and Sprites are cle
   store.requestScan({
     ...base,
     package: 'crasher',
-    trigger: 'user',
-    userId: null,
     fresh: false,
-    dailyLimit: null,
+    by: null,
   });
   store.claimNext();
   for (const { id: stuck } of store.interrupted()) store.requeue(stuck);
@@ -307,10 +301,8 @@ test('a broken Sprite is tried again later, but only while a scan is waiting', a
   const asked = store.requestScan({
     ...base,
     package: 'thing',
-    trigger: 'user',
-    userId: null,
     fresh: false,
-    dailyLimit: null,
+    by: null,
   });
   await worker.repairBroken();
   assert.deepEqual(log, [], 'it broke only a moment ago');

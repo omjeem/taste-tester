@@ -94,4 +94,22 @@ export const migrations: string[] = [
   -- How often a scan was started, so one that keeps bringing the server down is not tried forever.
   ALTER TABLE scans ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- There are no accounts any more. A visitor is a random number in a cookie, and only its hash is kept.
+  DROP TABLE user_scans;
+  DROP TABLE users;
+  ALTER TABLE scans DROP COLUMN trigger;
+
+  CREATE TABLE visitor_scans (
+    visitor TEXT NOT NULL,
+    scan_id TEXT NOT NULL REFERENCES scans (id) ON DELETE CASCADE,
+    requested_at INTEGER NOT NULL,
+    -- 1 when this request started a new scan, which counts towards the limits.
+    started INTEGER NOT NULL DEFAULT 0,
+    -- A scrambled network address. It cannot be turned back into the real one.
+    address TEXT,
+    PRIMARY KEY (visitor, scan_id)
+  ) STRICT;
+  CREATE INDEX visitor_scans_by_time ON visitor_scans (requested_at) WHERE started = 1;
+  `,
 ];

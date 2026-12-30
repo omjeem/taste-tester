@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
@@ -19,14 +19,6 @@ const DAY = 24 * 60 * 60 * 1000;
 /** Dependencies can change, so a result with nothing suspicious is only reused for a week. */
 export const REUSE_FOR_MS = 7 * DAY;
 
-export type Trigger = 'user' | 'preset' | 'admin';
-export type User = {
-  id: string;
-  workosUserId: string;
-  email: string;
-  emailVerified: boolean;
-  name: string | null;
-};
 export type SpriteStatus = 'unprepared' | 'free' | 'busy' | 'broken';
 export type SpriteRow = {
   name: string;
@@ -45,17 +37,32 @@ export type PackageDetails = {
   installScripts: string[];
   demo: boolean;
 };
+export type ScanLimits = {
+  /** New scans in 24 hours. */
+  perVisitor: number;
+  perAddress: number;
+  forEveryone: number;
+  /** Scans of one visitor or one address that are not finished yet. */
+  atOnce: number;
+  /** Scans of everyone that wait for a test machine. */
+  waiting: number;
+};
+export type Asker = {
+  visitor: string;
+  /** Null when the address is not known. */
+  address: string | null;
+  limits: ScanLimits;
+};
 export type ScanRequest = PackageDetails & {
-  trigger: Trigger;
-  userId: string | null;
   /** Skip saved results and test again. */
   fresh: boolean;
-  /** New scans this user may start per day. Null means no limit. */
-  dailyLimit: number | null;
+  /** Null for our own scripts, which have no limits. */
+  by: Asker | null;
 };
+export type LimitName = 'visitor' | 'address' | 'everyone' | 'at_once' | 'waiting';
 export type RequestResult =
   | { kind: 'saved' | 'joined' | 'created'; scan: ScanSummary }
-  | { kind: 'limit'; limit: number; retryAt: number };
+  | { kind: 'limit'; which: LimitName; retryAt: number | null };
 
 export type FinishedScan = {
   installVerdict: Verdict;
@@ -71,8 +78,7 @@ export type NewStep = Omit<Step, 'id'>;
 export type NewEvidence = Omit<Evidence, 'id' | 'phase'>;
 export type PackageFilter = { query?: string; verdict?: Verdict; page: number; pageSize: number };
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
-export type AdminScan = ScanSummary & { trigger: Trigger; error: string | null; requestedBy: string[] };
-export type UserScan = ScanSummary & { requestedAt: number };
+export type VisitorScan = ScanSummary & { requestedAt: number };
 
 type Row = Record<string, SQLOutputValue>;
 
@@ -98,33 +104,6 @@ export class Store {
     return this.#get('SELECT 1 AS ok')?.ok === 1;
   }
 
-  // --- Users -------------------------------------------------------------
-
-  saveUser(user: Omit<User, 'id'>, now = Date.now()): User {
-    this.#run(
-      `INSERT INTO users (id, workos_user_id, email, email_verified, name, created_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (workos_user_id) DO UPDATE SET
-         email = excluded.email, email_verified = excluded.email_verified, name = excluded.name`,
-      [randomUUID(), user.workosUserId, user.email.toLowerCase(), user.emailVerified ? 1 : 0, user.name, now],
-    );
-    const saved = this.findUser(user.workosUserId);
-    if (!saved) throw new Error('The user could not be saved.');
-    return saved;
-  }
-
-  findUser(workosUserId: string): User | null {
-    const row = this.#get('SELECT * FROM users WHERE workos_user_id = ?', [workosUserId]);
-    return row
-      ? {
-          id: text(row.id),
-          workosUserId: text(row.workos_user_id),
-          email: text(row.email),
-          emailVerified: row.email_verified === 1,
-          name: maybeText(row.name),
-        }
-      : null;
-  }
-
   // --- Asking for a scan -------------------------------------------------
 
   /**
@@ -135,10 +114,7 @@ export class Store {
     return this.#transaction(() => {
       if (!request.fresh) {
         const saved = this.findReusable(request.package, request.version, now);
-        if (saved) {
-          this.#link(request.userId, saved.id, false, now);
-          return { kind: 'saved', scan: saved };
-        }
+        if (saved) return { kind: 'saved', scan: saved };
       }
 
       const active = this.#get(
@@ -147,33 +123,23 @@ export class Store {
       );
       if (active) {
         const scan = toSummary(active);
-        this.#link(request.userId, scan.id, false, now);
+        this.#link(request.by, scan.id, false, now);
         return { kind: 'joined', scan };
       }
 
-      if (request.userId && request.dailyLimit !== null) {
-        const used = this.#all(
-          `SELECT scans.created_at FROM user_scans JOIN scans ON scans.id = user_scans.scan_id
-           WHERE user_id = ? AND started = 1 AND scans.created_at > ? ORDER BY scans.created_at`,
-          [request.userId, now - DAY],
-        );
-        if (used.length >= request.dailyLimit) {
-          const oldest = used[used.length - request.dailyLimit];
-          return { kind: 'limit', limit: request.dailyLimit, retryAt: number(oldest?.created_at) + DAY };
-        }
-      }
+      const limit = request.by && this.#limit(request.by, now);
+      if (limit) return limit;
 
       const id = newScanId();
       this.#run(
-        `INSERT INTO scans (id, package, version, rules_version, status, trigger, demo, description, published_at,
+        `INSERT INTO scans (id, package, version, rules_version, status, demo, description, published_at,
            install_scripts, created_at)
-         VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
         [
           id,
           request.package,
           request.version,
           this.#rulesVersion,
-          request.trigger,
           request.demo ? 1 : 0,
           request.description,
           request.publishedAt,
@@ -181,7 +147,7 @@ export class Store {
           now,
         ],
       );
-      this.#link(request.userId, id, true, now);
+      this.#link(request.by, id, true, now);
       return { kind: 'created', scan: this.#summary(id) };
     });
   }
@@ -196,12 +162,6 @@ export class Store {
       [name, version, this.#rulesVersion, now - REUSE_FOR_MS],
     );
     return row ? toSummary(row) : null;
-  }
-
-  /** When a visitor who is not signed in last started a live run of a preset. */
-  lastPresetRun(): number | null {
-    const row = this.#get(`SELECT max(created_at) AS at FROM scans WHERE trigger = 'preset'`);
-    return maybeNumber(row?.at);
   }
 
   // --- Queue -------------------------------------------------------------
@@ -417,40 +377,18 @@ export class Store {
     return { items: rows.map(toSummary), total, page: filter.page, pageSize: filter.pageSize };
   }
 
-  scansFor(userId: string, limit = 100): UserScan[] {
+  /** What one visitor asked for, newest first. */
+  scansFor(visitor: string, most = 100): VisitorScan[] {
     return this.#all(
-      `SELECT scans.*, user_scans.requested_at FROM user_scans JOIN scans ON scans.id = user_scans.scan_id
-       WHERE user_scans.user_id = ? ORDER BY user_scans.requested_at DESC LIMIT ?`,
-      [userId, limit],
+      `SELECT scans.*, visitor_scans.requested_at FROM visitor_scans JOIN scans ON scans.id = visitor_scans.scan_id
+       WHERE visitor = ? ORDER BY visitor_scans.requested_at DESC LIMIT ?`,
+      [visitor, most],
     ).map((row) => ({ ...toSummary(row), requestedAt: number(row.requested_at) }));
   }
 
-  /** New scans this user started in the last 24 hours. */
-  startedToday(userId: string, now = Date.now()): number {
-    return number(
-      this.#get(
-        `SELECT count(*) AS n FROM user_scans JOIN scans ON scans.id = user_scans.scan_id
-         WHERE user_id = ? AND started = 1 AND scans.created_at > ?`,
-        [userId, now - DAY],
-      )?.n,
-    );
-  }
-
-  /** For the admin page only: this is the one query that shows who asked for a scan. */
-  adminScans(limit = 200): AdminScan[] {
-    return this.#all(
-      `SELECT scans.*, (
-         SELECT json_group_array(users.email) FROM user_scans JOIN users ON users.id = user_scans.user_id
-         WHERE user_scans.scan_id = scans.id
-       ) AS emails
-       FROM scans ORDER BY created_at DESC LIMIT ?`,
-      [limit],
-    ).map((row) => ({
-      ...toSummary(row),
-      trigger: text(row.trigger) as Trigger,
-      error: maybeText(row.error),
-      requestedBy: JSON.parse(text(row.emails)) as string[],
-    }));
+  /** New scans this visitor started in the last 24 hours. */
+  startedToday(visitor: string, now = Date.now()): number {
+    return this.#started('visitor', visitor, now).length;
   }
 
   // --- Test Sprites -------------------------------------------------------
@@ -499,12 +437,45 @@ export class Store {
     return toSummary(row);
   }
 
-  #link(userId: string | null, scanId: string, started: boolean, now: number): void {
-    if (!userId) return;
+  /** The first limit that a new scan would break, or null when there is room. */
+  #limit({ visitor, address, limits }: Asker, now: number): RequestResult | null {
+    const daily: [LimitName, number[], number][] = [
+      ['visitor', this.#started('visitor', visitor, now), limits.perVisitor],
+      ['address', address ? this.#started('address', address, now) : [], limits.perAddress],
+      ['everyone', this.#started(null, null, now), limits.forEveryone],
+    ];
+    for (const [which, times, most] of daily) {
+      // There is room again when the oldest scans of the last 24 hours no longer count.
+      const oldest = times[times.length - most];
+      if (times.length >= most) return { kind: 'limit', which, retryAt: (oldest ?? now) + DAY };
+    }
+    const unfinished = number(
+      this.#get(
+        `SELECT count(*) AS n FROM visitor_scans JOIN scans ON scans.id = visitor_scans.scan_id
+         WHERE started = 1 AND status IN ('queued', 'running') AND (visitor = ? OR address = ?)`,
+        [visitor, address],
+      )?.n,
+    );
+    if (unfinished >= limits.atOnce) return { kind: 'limit', which: 'at_once', retryAt: null };
+    const waiting = number(this.#get(`SELECT count(*) AS n FROM scans WHERE status = 'queued'`)?.n);
+    return waiting >= limits.waiting ? { kind: 'limit', which: 'waiting', retryAt: null } : null;
+  }
+
+  /** When scans were started in the last 24 hours, oldest first: by one visitor, one address, or anyone. */
+  #started(who: 'visitor' | 'address' | null, value: string | null, now: number): number[] {
+    return this.#all(
+      `SELECT requested_at FROM visitor_scans WHERE started = 1 AND requested_at > ? ${who ? `AND ${who} = ?` : ''}
+       ORDER BY requested_at`,
+      who ? [now - DAY, value] : [now - DAY],
+    ).map((row) => number(row.requested_at));
+  }
+
+  #link(by: Asker | null, scanId: string, started: boolean, now: number): void {
+    if (!by) return;
     this.#run(
-      `INSERT INTO user_scans (user_id, scan_id, requested_at, started) VALUES (?, ?, ?, ?)
-       ON CONFLICT (user_id, scan_id) DO UPDATE SET requested_at = excluded.requested_at`,
-      [userId, scanId, now, started ? 1 : 0],
+      `INSERT INTO visitor_scans (visitor, scan_id, requested_at, started, address) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
+      [by.visitor, scanId, now, started ? 1 : 0, by.address],
     );
   }
 

@@ -58,7 +58,7 @@ Sprite. Scans wait in a queue in SQLite, so a restart loses nothing.
 
 | Folder             | Job                                                                    |
 | ------------------ | ---------------------------------------------------------------------- |
-| `apps/server`      | Fastify API, login, queue, live updates. Serves the web app            |
+| `apps/server`      | Fastify API, limits, queue, live updates. Serves the web app           |
 | `apps/web`         | React app                                                              |
 | `apps/cli`         | The `taste` command                                                    |
 | `packages/sandbox` | The only code that talks to the Sprites API                            |
@@ -102,6 +102,27 @@ knows which of the two is in use.
   data in prompts, shown as plain text in the browser, and stripped of control characters in the terminal. The model has
   no influence on the points.
 
+## Open to everyone, within limits
+
+There are no accounts. Anyone can read every result and test any package. Each new test costs a little and keeps a test
+machine busy, so there are limits. Saved results never count.
+
+| Who                 | Limit                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| One visitor         | 10 new tests in 24 hours. A cookie with a random number counts them                          |
+| One network address | 30 new tests in 24 hours, so deleting the cookie does not help. 3 unfinished tests at a time |
+| Everyone together   | 100 new tests in 24 hours, and 20 waiting in the queue                                       |
+
+An address that sends more than 300 requests in a minute is told to slow down. One that goes on up to 900 is blocked for
+an hour, and for a day if it happens again. See [`apps/server/src/guard.ts`](apps/server/src/guard.ts).
+
+- The database holds a hash of the cookie, and a scrambled form of the network address that nobody can turn back.
+  Results do not say who asked for them, and ordinary requests are not logged.
+- The address comes from the `fly-client-ip` header, which Fly's proxy sets and a visitor cannot fake. Behind another
+  proxy, change that in [`apps/server/src/app.ts`](apps/server/src/app.ts). When the address is unknown, nobody is blocked.
+- A flood from thousands of addresses at once cannot be stopped inside the app. It can use up the day's new tests and keep
+  the main Sprite busy. Fly's spend limit for Sprites puts a cap on what that can cost.
+
 ## Run it on your computer
 
 You need Node.js 22.18 or later, a Fly.io organization with a Sprite whose name starts with `taste-test-`, and a Gemini
@@ -114,9 +135,6 @@ npm run sandbox:prepare -- taste-test-1    # once, and after changes in sandbox-
 npm run build
 npm start                                  # http://localhost:3000
 ```
-
-Login needs a WorkOS AuthKit client with `http://localhost:3000/auth/callback` as a redirect address. Without it, set
-`DEV_ACCESS_TOKEN` to start tests while developing.
 
 ```sh
 npm test             # all unit tests, using recordings from a real test Sprite
@@ -131,9 +149,11 @@ To use the command with your own server:
 
 ```sh
 npm install -g http://localhost:3000/cli.tgz
-taste login --server http://localhost:3000
-taste check left-pad
+TASTE_SERVER=http://localhost:3000 taste check left-pad
 ```
+
+All data is in one SQLite file. `npm run backup` saves a checked copy of it to `data/backups`, also while the app is
+running. `npm run backup -- my-server` fetches a copy from another machine through `ssh my-server`.
 
 ## The demo package
 

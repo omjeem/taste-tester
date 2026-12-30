@@ -5,11 +5,9 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router';
 import { Layout } from './components/layout.tsx';
-import { AccountProvider } from './lib/hooks.tsx';
-import { AdminPage } from './pages/admin.tsx';
 import { CrashedPage } from './pages/crashed.tsx';
-import { DashboardPage } from './pages/dashboard.tsx';
 import { HomePage } from './pages/home.tsx';
+import { MyTestsPage } from './pages/my-tests.tsx';
 import { NotFoundPage } from './pages/not-found.tsx';
 import { PackagesPage } from './pages/packages.tsx';
 import { ReportPage } from './pages/report.tsx';
@@ -25,8 +23,7 @@ const router = createBrowserRouter([
       // The rest of the path is "name/version" or "@scope/name/version".
       { path: '/packages/*', element: <ReportPage /> },
       { path: '/scans/:id', element: <ScanPage /> },
-      { path: '/dashboard', element: <DashboardPage /> },
-      { path: '/admin', element: <AdminPage /> },
+      { path: '/my-tests', element: <MyTestsPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },
@@ -36,9 +33,7 @@ const root = document.getElementById('root');
 if (root) {
   createRoot(root).render(
     <StrictMode>
-      <AccountProvider>
-        <RouterProvider router={router} />
-      </AccountProvider>
+      <RouterProvider router={router} />
     </StrictMode>,
   );
 }
