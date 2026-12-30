@@ -25,12 +25,12 @@ loads the package and calls it. That is where a careful attacker would hide.
 4. **Score.** Fixed rules turn the recording into points. Every point links to the evidence behind it.
 5. **Explain.** The language model describes the evidence in plain words. It never decides the result.
 
-| Points | Result |
-|---|---|
-| 0 to 19 | Nothing suspicious seen |
-| 20 to 59 | Some unusual behaviour |
-| 60 or more | Suspicious behaviour |
-| none | Not tested, or couldn't finish. Neither is ever shown as a good result |
+| Points     | Result                                                                 |
+| ---------- | ---------------------------------------------------------------------- |
+| 0 to 19    | Nothing suspicious seen                                                |
+| 20 to 59   | Some unusual behaviour                                                 |
+| 60 or more | Suspicious behaviour                                                   |
+| none       | Not tested, or couldn't finish. Neither is ever shown as a good result |
 
 Installing and using a package are scored separately, and the overall result is the worse of the two. The points and the
 list of normal behaviour are in one file: [`packages/rules/src/settings.ts`](packages/rules/src/settings.ts).
@@ -56,20 +56,20 @@ flowchart LR
 The main Sprite never runs an unknown package or a script that the model wrote. Everything unknown happens on the test
 Sprite. Scans wait in a queue in SQLite, so a restart loses nothing.
 
-| Folder | Job |
-|---|---|
-| `apps/server` | Fastify API, login, queue, live updates. Serves the web app |
-| `apps/web` | React app |
-| `apps/cli` | The `taste` command |
-| `packages/sandbox` | The only code that talks to the Sprites API |
-| `packages/llm` | The only code that talks to Gemini |
-| `packages/agent` | Chooses how to use a package, and explains the evidence |
-| `packages/trace` | Turns recordings into files, hosts, programs and variables |
-| `packages/rules` | Turns those into points and a result. Plain functions, no side effects |
-| `packages/db` | SQLite schema and queries |
-| `packages/config` | Reads and checks the settings |
-| `packages/shared` | Types and wording that the server, web app and command share |
-| `sandbox-assets` | Scripts that run on the test Sprite |
+| Folder             | Job                                                                    |
+| ------------------ | ---------------------------------------------------------------------- |
+| `apps/server`      | Fastify API, login, queue, live updates. Serves the web app            |
+| `apps/web`         | React app                                                              |
+| `apps/cli`         | The `taste` command                                                    |
+| `packages/sandbox` | The only code that talks to the Sprites API                            |
+| `packages/llm`     | The only code that talks to Gemini                                     |
+| `packages/agent`   | Chooses how to use a package, and explains the evidence                |
+| `packages/trace`   | Turns recordings into files, hosts, programs and variables             |
+| `packages/rules`   | Turns those into points and a result. Plain functions, no side effects |
+| `packages/db`      | SQLite schema and queries                                              |
+| `packages/config`  | Reads and checks the settings                                          |
+| `packages/shared`  | Types and wording that the server, web app and command share           |
+| `sandbox-assets`   | Scripts that run on the test Sprite                                    |
 
 ### Why Sprites
 
