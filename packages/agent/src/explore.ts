@@ -1,26 +1,120 @@
+import type { Llm } from '@taste/llm';
 import type { Coverage } from '@taste/shared';
+import { z } from 'zod';
+import { checkCode, withoutFences, wrapCode } from './check-code.ts';
+import { EXPLORE_INSTRUCTIONS, explorePrompt, type PastStep } from './prompt.ts';
 import { sampleScript } from './samples.ts';
-import type { Explored, Subject, UsageTools } from './types.ts';
+import type { Explored, ImportOutcome, Subject, UsageTools } from './types.ts';
 
-export type ExploreInput = { subject: Subject; tools: UsageTools };
+/** Loading the package is the first of these. */
+export const MAX_STEPS = 5;
+/** Below this there is no time for another step and for saving the result. */
+const ENOUGH_SECONDS = 60;
 
-/** Loads the package, or runs its command if it cannot be loaded, and then calls its functions. */
-export async function explore({ subject, tools }: ExploreInput): Promise<Explored> {
+export type ExploreInput = {
+  subject: Subject;
+  tools: UsageTools;
+  /** Null when there is no language model. Everything else still works. */
+  llm: Llm | null;
+  secondsLeft: () => number;
+  log?: (message: string) => void;
+};
+
+const decision = z.object({
+  tool: z.enum(['run_usage_script', 'run_cli', 'finish']),
+  reason: z.string().min(1).max(300),
+  code: z.string().max(8000).nullable(),
+});
+type Decision = z.infer<typeof decision>;
+
+/**
+ * Uses a package in different ways. The model only chooses what to try. What it writes is saved and shown, but
+ * the result comes from the recordings and the rules alone.
+ */
+export async function explore(input: ExploreInput): Promise<Explored> {
+  const { subject, tools } = input;
   const loaded = await tools.runImport('Load the package first, to see what it offers.');
+  const called = new Set<string>();
+  const history: PastStep[] = [{ tool: 'run_import', reason: '', outcome: loaded }];
   let tested = loaded.ok;
-  if (!loaded.ok && subject.commands.length > 0) {
+  let triedCli = false;
+  let guided = false;
+
+  for (let step = 2; input.llm && step <= MAX_STEPS && input.secondsLeft() > ENOUGH_SECONDS; step++) {
+    const untested = loaded.functions.filter((name) => !called.has(name));
+    if (loaded.ok ? untested.length === 0 && (triedCli || subject.commands.length === 0) : triedCli) break;
+    const next = await decide(input, input.llm, { loaded, called, untested, history, triedCli });
+    if (!next) break;
+    guided = true;
+
+    if (next.tool === 'run_usage_script' && next.code && loaded.ok) {
+      const outcome = await tools.runUsageScript(next.reason, wrapCode(next.code));
+      for (const name of outcome.called) called.add(name);
+      history.push({ tool: next.tool, reason: next.reason, outcome });
+    } else if (next.tool === 'run_cli' && subject.commands.length > 0 && !triedCli) {
+      const outcome = await tools.runCli(next.reason);
+      triedCli = true;
+      tested ||= outcome.ok;
+      history.push({ tool: next.tool, reason: next.reason, outcome });
+    } else {
+      if (next.tool === 'finish') tools.finish(next.reason);
+      break;
+    }
+  }
+
+  if (!tested && !triedCli && subject.commands.length > 0) {
     tested = (await tools.runCli('It could not be loaded as a library, so try the command that it adds.')).ok;
   }
-  if (!loaded.ok) return { tested, coverage: null, guided: false };
 
-  const called = new Set<string>();
+  // Needs no model, so hidden behaviour can be found even when none is available.
   const sampled = new Set<string>();
   const untried = loaded.functions.filter((name) => !called.has(name));
-  if (untried.length > 0) {
+  if (loaded.ok && untried.length > 0 && input.secondsLeft() > ENOUGH_SECONDS / 2) {
     const reason = 'Call every function that was not tried yet with simple sample values.';
     for (const name of (await tools.runUsageScript(reason, sampleScript(untried))).called) sampled.add(name);
   }
-  return { tested, coverage: coverageOf(loaded.functions, called, sampled), guided: false };
+  return { tested, coverage: loaded.ok ? coverageOf(loaded.functions, called, sampled) : null, guided };
+}
+
+type State = {
+  loaded: ImportOutcome;
+  called: Set<string>;
+  untested: string[];
+  history: PastStep[];
+  triedCli: boolean;
+};
+
+/** Asks for the next step. A script that breaks our rules is sent back once. */
+async function decide(input: ExploreInput, llm: Llm, state: State): Promise<Decision | null> {
+  let problem: string | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let answer: Decision;
+    try {
+      answer = await llm.ask({
+        instructions: EXPLORE_INSTRUCTIONS,
+        text: explorePrompt({
+          subject: input.subject,
+          loaded: state.loaded,
+          untested: state.untested,
+          tested: [...state.called],
+          history: state.history,
+          triedCli: state.triedCli,
+          problem,
+        }),
+        answer: decision,
+        timeoutMs: Math.min(45_000, (input.secondsLeft() - ENOUGH_SECONDS / 2) * 1000),
+      });
+    } catch (error) {
+      input.log?.(`The language model could not choose a step: ${(error as Error).message}`);
+      return null;
+    }
+    if (answer.tool !== 'run_usage_script') return answer;
+    const code = withoutFences(answer.code ?? '');
+    problem = code.trim() ? checkCode(code) : 'there was no code.';
+    if (!problem) return { ...answer, code };
+  }
+  input.log?.(`The language model wrote a script that was not allowed: ${problem}`);
+  return null;
 }
 
 export function coverageOf(functions: string[], called: Set<string>, sampled: Set<string>): Coverage {
