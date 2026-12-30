@@ -31,7 +31,7 @@
       const file = frame.getFileName();
       if (!file || file === __filename) continue; // built-in functions such as JSON.stringify have no file
       if (file.startsWith('node:') || npm.test(file)) return null;
-      return `${file.replace(/^file:\/\//, '')}:${frame.getLineNumber()}`;
+      return `${file.replace(/^file:\/\//, '')}:${frame.getLineNumber()}:${frame.getColumnNumber()}`;
     }
     return null;
   }
@@ -58,6 +58,11 @@
     has(target, name) {
       if (typeof name === 'string') note('read', name);
       return name in target;
+    },
+    // Without this, changing a variable that already exists fails, because Node.js guards process.env.
+    set(target, name, value) {
+      target[name] = value;
+      return true;
     },
     ownKeys(target) {
       note('list', '*');

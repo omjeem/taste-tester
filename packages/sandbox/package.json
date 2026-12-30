@@ -9,7 +9,7 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "lint": "biome lint . ../../sandbox-assets",
-    "test": "node --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\" \"../../sandbox-assets/runner/*.test.mjs\""
+    "test": "node --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\" \"../../sandbox-assets/**/*.test.mjs\""
   },
   "devDependencies": {
     "@taste/tsconfig": "*"

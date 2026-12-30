@@ -177,6 +177,7 @@ class SpritesSandbox implements Sandbox {
     ]);
     const saved = JSON.parse(collected) as {
       ended: string | null;
+      marker: string;
       trace: string | null;
       env: string | null;
       output: string | null;
@@ -204,6 +205,7 @@ class SpritesSandbox implements Sandbox {
       trace: unpack(saved.trace),
       envLog: unpack(saved.env) ?? '',
       output: saved.output,
+      baitMarker: saved.marker,
       baitCopies: saved.baitCopies,
     };
   }
@@ -228,7 +230,13 @@ class SpritesSandbox implements Sandbox {
 
   async sleep(sprite: string): Promise<void> {
     this.#guard(sprite);
-    await this.#api.suspend(sprite);
+    try {
+      await this.#api.suspend(sprite);
+    } catch (error) {
+      // It is already on its way to sleep by itself.
+      if (!(error instanceof SpritesApiError) || !/^sprite_(stopping|not_running)$/.test(error.reason))
+        throw error;
+    }
   }
 
   async blockedTraffic(sprite: string, from: number, to: number): Promise<BlockedRequest[]> {

@@ -44,6 +44,8 @@ export type Recording = {
   envLog: string;
   /** What our own runner reported. Written next to the package, so it is not trustworthy. */
   output: string | null;
+  /** The random text that is part of every bait value on this Sprite. */
+  baitMarker: string;
   /** Files that hold a copy of a bait value. */
   baitCopies: string[];
 };

@@ -29,6 +29,7 @@ const trace = read(`/var/log/taste-trace/${name}.strace`, 300 * MB);
 const small = packed(trace);
 console.log(
   JSON.stringify({
+    marker: JSON.parse(read('/etc/taste/bait.json', MB)).marker,
     ended: read(`/var/log/taste-trace/${name}.result`, 1024)?.toString().trim() ?? null,
     trace: small && small.length < 8 * MB ? small : null,
     traceTooLarge: trace === 'too large' || (small?.length ?? 0) >= 8 * MB,
