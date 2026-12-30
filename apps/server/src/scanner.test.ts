@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Store } from '@taste/db';
-import type { Command, Recording } from '@taste/sandbox';
+import type { Command, Recording, Sandbox } from '@taste/sandbox';
 import type { ScanReport } from '@taste/shared';
 import { fakeSandbox, recording } from './fake-sandbox.ts';
 import type { PackageInfo } from './registry.ts';
@@ -220,6 +220,54 @@ test('a Sprite that cannot be reset is not used again', async () => {
   assert.equal(after.report.status, 'done', 'the result was already complete');
   assert.equal(after.store.sprite('taste-test-1')?.status, 'broken');
   assert.equal(after.store.claimNext(), null);
+});
+
+test('every prepared Sprite tests its own package at the same time', async () => {
+  /** Tests four packages and returns how many of them were tested at the same moment. */
+  const testFour = async (prepared: string[]) => {
+    const store = new Store(':memory:', 1);
+    for (const name of prepared) store.setCleanCheckpoint(name, 'clean-1');
+    const { sandbox } = fakeSandbox({
+      play: (command) => recording(command.name.startsWith('install') ? 'install-ms' : 'import-ms'),
+    });
+    const inUse = new Set<string>();
+    let most = 0;
+    const slow: Sandbox = {
+      ...sandbox,
+      run: async (sprite, command) => {
+        assert.ok(!inUse.has(sprite), 'one Sprite never runs two packages');
+        inUse.add(sprite);
+        most = Math.max(most, inUse.size);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inUse.delete(sprite);
+        return sandbox.run(sprite, command);
+      },
+    };
+    const registry = { find: async ({ name }: { name: string }) => info({ name }) };
+    const onChange = () => {};
+    const scanner = new Scanner({ sandbox: slow, store, registry, llm: null, onChange });
+    const keepAwake = { hold() {}, release() {} };
+    const worker = new Worker({
+      store,
+      sandbox: slow,
+      scanner,
+      onChange,
+      keepDirty: false,
+      keepAwake,
+      log: () => {},
+    });
+    for (const name of ['a', 'b', 'c', 'd']) {
+      const { version, description, publishedAt, installScripts, demo } = info();
+      const details = { package: name, version, description, publishedAt, installScripts, demo };
+      store.requestScan({ ...details, fresh: false, by: null });
+    }
+    await worker.start(['taste-test-1', 'taste-test-2']);
+    await worker.idle();
+    assert.equal(store.packages({ page: 1, pageSize: 9 }).total, 4, 'all of them are finished');
+    return most;
+  };
+  assert.equal(await testFour(['taste-test-1']), 1, 'a Sprite that was not prepared is left alone');
+  assert.equal(await testFour(['taste-test-1', 'taste-test-2']), 2);
 });
 
 test('after a restart, interrupted scans are tried once more and Sprites are cleaned', async () => {
