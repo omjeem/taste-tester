@@ -16,6 +16,9 @@
     "e2e": "node --disable-warning=ExperimentalWarning src/e2e.ts"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/rate-limit": "^11.3.1",
+    "@fastify/static": "^11.0.0",
     "@taste/agent": "*",
     "@taste/config": "*",
     "@taste/db": "*",
@@ -25,7 +28,9 @@
     "@taste/shared": "*",
     "@taste/trace": "*",
     "fastify": "^5.12.10",
-    "semver": "^7.8.6"
+    "jose": "^6.3.1",
+    "semver": "^7.8.6",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@taste/tsconfig": "*"

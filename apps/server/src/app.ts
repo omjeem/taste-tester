@@ -1,21 +1,83 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
 import type { Config } from '@taste/config';
 import type { Store } from '@taste/db';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { addApi } from './api.ts';
+import { addAuth } from './auth.ts';
+import type { LiveUpdates } from './live.ts';
+import type { Registry } from './registry.ts';
+import type { Worker } from './worker.ts';
+import type { Workos } from './workos.ts';
 
-export type AppParts = { config: Config; store: Store };
+export type AppParts = {
+  config: Config;
+  store: Store;
+  registry: Registry;
+  worker: Pick<Worker, 'wake' | 'repair'>;
+  live: LiveUpdates;
+  workos: Workos | null;
+  /** Folder with the built web app. */
+  web?: string;
+};
 
-export function buildApp({ config, store }: AppParts): FastifyInstance {
+const BUILT_WEB_APP = fileURLToPath(new URL('../../web/dist', import.meta.url));
+
+const HEADERS = {
+  'content-security-policy':
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'x-frame-options': 'DENY',
+};
+
+export async function buildApp(parts: AppParts): Promise<FastifyInstance> {
+  const { config, store } = parts;
   const app = Fastify({
     // Requests are logged without headers, so tokens and cookies never reach the log.
     logger: config.production ? { level: 'info' } : { level: 'warn' },
     trustProxy: config.production,
     bodyLimit: 64 * 1024,
   });
+  app.addHook('onSend', async (_request, reply) => {
+    for (const [name, value] of Object.entries(HEADERS))
+      if (!reply.hasHeader(name)) reply.header(name, value);
+  });
+  await app.register(rateLimit, {
+    max: 300,
+    timeWindow: '1 minute',
+    errorResponseBuilder: (_request, { after }) => {
+      return Object.assign(new Error(`Too many requests. Try again in ${after}.`), { statusCode: 429 });
+    },
+  });
 
   app.get('/api/health', async (_request, reply) => {
     const database = store.healthy();
     return reply.code(database ? 200 : 503).send({ ok: database, database });
   });
+  const auth = await addAuth(app, parts);
+  addApi(app, { ...parts, auth });
 
+  const web = parts.web ?? BUILT_WEB_APP;
+  const hasWeb = existsSync(`${web}/index.html`);
+  if (hasWeb) {
+    await app.register(fastifyStatic, {
+      root: web,
+      index: false,
+      setHeaders: (response, path) => {
+        // Built files have a hash in their name, so they never change.
+        const cache = path.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+        response.header('cache-control', cache);
+      },
+    });
+  }
+  app.setNotFoundHandler((request, reply) => {
+    const isPage = request.method === 'GET' && !/^\/(api|auth|assets)(\/|$)/.test(request.url);
+    // The web app decides what to show for a path, including its own "not found" page.
+    if (isPage && hasWeb) return reply.header('cache-control', 'no-cache').sendFile('index.html');
+    return reply.code(404).send({ error: 'Not found.' });
+  });
   return app;
 }

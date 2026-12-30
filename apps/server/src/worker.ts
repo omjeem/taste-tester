@@ -29,9 +29,19 @@ export class Worker {
     this.#parts = parts;
   }
 
-  /** Repairs what an earlier stop left behind, then starts working. */
-  async start(): Promise<void> {
-    const { store } = this.#parts;
+  /** Repairs what an earlier stop left behind, then starts working. `sprites` are the ones we may use. */
+  async start(sprites?: string[]): Promise<void> {
+    const { store, sandbox } = this.#parts;
+    if (sprites) store.addSprites(sprites);
+    for (const sprite of store.sprites()) {
+      if (sprites && !sprites.includes(sprite.name)) {
+        store.setSprite(sprite.name, 'unprepared', 'It is not listed in TEST_SPRITES.');
+      } else if (sprite.cleanCheckpointId && !sandbox.isCurrent(sprite.cleanCheckpointId)) {
+        const why = `It was set up by older scripts. Run: npm run sandbox:prepare -- ${sprite.name}`;
+        store.setSprite(sprite.name, 'unprepared', why);
+        this.#log(`${sprite.name} is not used. ${why}`);
+      }
+    }
     for (const { id, attempts } of store.interrupted()) {
       if (attempts >= MOST_ATTEMPTS || !store.requeue(id)) {
         store.failScan(id, 'The server stopped while this was being tested.');
@@ -67,7 +77,7 @@ export class Worker {
   /** For the admin page: tries to make a Sprite usable again. */
   async repair(name: string): Promise<void> {
     const sprite = this.#parts.store.sprite(name);
-    if (!sprite || sprite.status === 'busy') return;
+    if (!sprite || sprite.status === 'busy' || sprite.status === 'unprepared') return;
     await this.#clean(sprite);
     this.wake();
   }

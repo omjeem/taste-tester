@@ -13,6 +13,7 @@ export function fakeSandbox(options: {
   let resets = 0;
   const sandbox: Sandbox = {
     prepare: async () => 'clean',
+    isCurrent: (checkpoint) => !checkpoint.startsWith('old'),
     reset: async (sprite, checkpoint) => {
       log.push(`reset ${sprite} ${checkpoint}`);
       if (++resets === options.failResetAt) throw new Error('reset failed');
