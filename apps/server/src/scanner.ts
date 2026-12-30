@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { explore, type Outcome, type UsageTools } from '@taste/agent';
+import { explain, explore, type Outcome, type UsageTools } from '@taste/agent';
 import type { SpriteRow, Store } from '@taste/db';
+import type { Llm } from '@taste/llm';
 import { evaluatePhase, overallResult, type PhaseResult, type StepInput } from '@taste/rules';
 import type { Recording, Sandbox } from '@taste/sandbox';
 import type { Coverage, Phase, ScanReport, ToolName } from '@taste/shared';
@@ -30,6 +31,9 @@ export type ScannerParts = {
   sandbox: Sandbox;
   store: Store;
   registry: Registry;
+  /** Null when there is no language model. Scans then use the rules only. */
+  llm: Llm | null;
+  log?: (message: string) => void;
   /** Called whenever something about a scan changed. */
   onChange: (scanId: string) => void;
 };
@@ -86,7 +90,14 @@ export class Scanner {
 
     await sandbox.setNetworkPolicy(run.sprite, 'none');
     this.#stage(run, 'using');
-    const explored = await explore({ subject: run.info, tools: this.#tools(run) });
+    const { llm, log = console.error } = this.#parts;
+    const explored = await explore({
+      subject: run.info,
+      tools: this.#tools(run),
+      llm,
+      secondsLeft: () => secondsUntil(run.deadline),
+      log,
+    });
     run.tested.usage = explored.tested;
     this.#describeGaps(run, explored.coverage, explored.tested);
 
@@ -94,11 +105,22 @@ export class Scanner {
     const install = this.#evaluate(run, 'install');
     const usage = this.#evaluate(run, 'usage');
     const result = overallResult({ install, usage, coverage: explored.coverage });
+    const explanation = await explain({
+      llm,
+      name: scan.package,
+      verdict: result.verdict,
+      findings: [
+        ...install.findings.map((finding) => ({ ...finding, phase: 'install' as const })),
+        ...usage.findings.map((finding) => ({ ...finding, phase: 'usage' as const })),
+      ].filter((finding) => finding.points > 0),
+      timeoutMs: Math.min(40, secondsUntil(run.deadline)) * 1000,
+      log,
+    });
     store.finishScan(scan.id, {
       installVerdict: install.verdict,
       usageVerdict: usage.verdict,
       ...result,
-      explanation: null,
+      explanation,
       coverage: explored.coverage,
       notTested: run.notTested,
     });
@@ -282,11 +304,13 @@ export class Scanner {
   }
 
   #secondsLeft(run: Run, wanted: number): number {
-    const left = Math.floor((run.deadline - Date.now()) / 1000);
+    const left = Math.floor(secondsUntil(run.deadline));
     if (left < 5) throw new ScanProblem(`It took longer than ${LIMITS.scan / 60} minutes.`);
     return Math.min(wanted, left);
   }
 }
+
+const secondsUntil = (deadline: number): number => (deadline - Date.now()) / 1000;
 
 /** npm's own error line. It can contain text from the package, so it is only ever shown as plain text. */
 function npmError(recording: Recording): string {

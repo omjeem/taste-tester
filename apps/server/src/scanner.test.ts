@@ -37,7 +37,7 @@ async function scan(
   const { sandbox, log } = fakeSandbox(options);
   let changes = 0;
   const onChange = () => void changes++;
-  const scanner = new Scanner({ sandbox, store, registry: { find: async () => pkg }, onChange });
+  const scanner = new Scanner({ sandbox, store, registry: { find: async () => pkg }, llm: null, onChange });
   const keepAwake = { hold: () => log.push('awake'), release: () => log.push('may sleep') };
   const worker = new Worker({
     store,
@@ -242,7 +242,13 @@ test('after a restart, interrupted scans are tried once more and Sprites are cle
   store.claimNext(); // The server stops here, in the middle of the scan.
 
   const onChange = () => {};
-  const scanner = new Scanner({ sandbox, store, registry: { find: async () => info() }, onChange });
+  const scanner = new Scanner({
+    sandbox,
+    store,
+    registry: { find: async () => info() },
+    llm: null,
+    onChange,
+  });
   const keepAwake = { hold() {}, release() {} };
   const start = () =>
     new Worker({ store, sandbox, scanner, onChange, keepDirty: false, keepAwake, log() {} });

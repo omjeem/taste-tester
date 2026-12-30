@@ -2,6 +2,7 @@
 // Scans a harmless package and the demo package on a real test Sprite. It costs credit, so run it by hand only.
 import { loadConfig } from '@taste/config';
 import { Store } from '@taste/db';
+import { createLlm } from '@taste/llm';
 import { createSandbox } from '@taste/sandbox';
 import { parsePackageSpec, RULES_VERSION, resultText } from '@taste/shared';
 import { createRegistry, DEMO_NAME } from './registry.ts';
@@ -20,7 +21,7 @@ const onChange = (id: string) => {
   lastLine = line;
   console.log(`  ${line}`);
 };
-const scanner = new Scanner({ sandbox, store, registry, onChange });
+const scanner = new Scanner({ sandbox, store, registry, llm: createLlm(config.llm), onChange });
 const keepAwake = { hold() {}, release() {} };
 const worker = new Worker({ store, sandbox, scanner, onChange, keepDirty: config.keepDirty, keepAwake });
 
@@ -54,6 +55,9 @@ for (const id of ids) {
     `\n${report.package}@${report.version}: ${resultText(report)} (install ${report.installVerdict}, use ${report.usageVerdict}, ${seconds}s)`,
   );
   console.log(`  ${report.error ?? report.summary}`);
+  if (report.explanation) console.log(`  Explained: ${report.explanation}`);
+  for (const step of report.steps)
+    console.log(`  - ${step.tool} (${step.exitCode ?? (step.timedOut ? 'stopped' : '-')}): ${step.reason}`);
   for (const e of report.evidence)
     console.log(
       `  ${String(e.points).padStart(3)}  ${e.phase.padEnd(7)} ${e.target.slice(0, 90)}  | ${e.note}`,
