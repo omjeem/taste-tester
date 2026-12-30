@@ -1,2 +1,22 @@
+# Secrets and local settings
 .env
+.env.*
+!.env.example
 .claude
+
+# Local notes
+docs/SPEC.md
+
+# Data
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Build output and dependencies
+node_modules/
+dist/
+.turbo/
+*.tsbuildinfo
+*.log
+.DS_Store
