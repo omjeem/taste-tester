@@ -320,6 +320,10 @@ export class Store {
     });
   }
 
+  runningOrQueued(): number {
+    return number(this.#get(`SELECT count(*) AS n FROM scans WHERE status IN ('queued', 'running')`)?.n);
+  }
+
   /** Scans that were running when the server stopped. */
   interrupted(): { id: string; attempts: number }[] {
     return this.#all(`SELECT id, attempts FROM scans WHERE status = 'running'`).map((row) => ({
@@ -367,6 +371,15 @@ export class Store {
     const row = this.#get(
       `SELECT * FROM scans WHERE package = ? AND version = ? AND status = 'done' ORDER BY finished_at DESC LIMIT 1`,
       [name, version],
+    );
+    return row ? toSummary(row) : null;
+  }
+
+  /** The newest finished scan of any version. */
+  latestOf(name: string): ScanSummary | null {
+    const row = this.#get(
+      `SELECT * FROM scans WHERE package = ? AND status = 'done' ORDER BY finished_at DESC LIMIT 1`,
+      [name],
     );
     return row ? toSummary(row) : null;
   }

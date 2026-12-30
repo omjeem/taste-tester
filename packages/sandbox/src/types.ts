@@ -2,6 +2,8 @@
 export interface Sandbox {
   /** Sets a Sprite up from its untouched state and returns the ID of its clean checkpoint. */
   prepare(sprite: string, onProgress?: (line: string) => void): Promise<string>;
+  /** False when a checkpoint was made by another version of our scripts, so the Sprite needs preparing again. */
+  isCurrent(checkpointId: string): boolean;
   /** Puts a Sprite back to its clean checkpoint and proves that it worked. */
   reset(sprite: string, checkpointId: string): Promise<void>;
   setNetworkPolicy(sprite: string, policy: NetworkPolicy): Promise<void>;

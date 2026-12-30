@@ -106,6 +106,10 @@ class SpritesSandbox implements Sandbox {
     return id;
   }
 
+  isCurrent(checkpointId: string): boolean {
+    return checkpointId.startsWith(`clean-${this.#assets.version}-`);
+  }
+
   async reset(sprite: string, checkpointId: string): Promise<void> {
     this.#guard(sprite);
     if (!/^[\w.:-]{1,128}$/.test(checkpointId))
