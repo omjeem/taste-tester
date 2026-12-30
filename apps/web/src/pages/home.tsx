@@ -44,6 +44,18 @@ export function HomePage() {
           <div className="space-y-2">
             <p className="font-semibold">Or from your terminal, instead of npm install:</p>
             <CopyLine command="taste add cool-dates" />
+            <details>
+              <summary className="link inline-block min-h-8 font-semibold">
+                How to get the taste command
+              </summary>
+              <div className="mt-2 space-y-2">
+                <CopyLine command={`npm install -g ${window.location.origin}/cli.tgz`} />
+                <p className="text-base text-ink-soft">
+                  Then sign in once with <code className="font-mono">taste login</code>. Saved results also
+                  work without it.
+                </p>
+              </div>
+            </details>
           </div>
         </div>
         {demo && <DemoTicket scan={demo} />}

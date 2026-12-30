@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
@@ -23,6 +23,7 @@ export type AppParts = {
   web?: string;
 };
 
+const PACKED_COMMAND = fileURLToPath(new URL('../../cli/dist/cli.tgz', import.meta.url));
 const BUILT_WEB_APP = fileURLToPath(new URL('../../web/dist', import.meta.url));
 
 const HEADERS = {
@@ -59,6 +60,13 @@ export async function buildApp(parts: AppParts): Promise<FastifyInstance> {
   });
   const auth = await addAuth(app, parts);
   addApi(app, { ...parts, auth });
+
+  // Lets people install the command straight from here: npm install -g https://<our address>/cli.tgz
+  app.get('/cli.tgz', (_request, reply) => {
+    if (!existsSync(PACKED_COMMAND)) return reply.code(404).send({ error: 'Not found.' });
+    reply.header('content-type', 'application/octet-stream').header('cache-control', 'no-cache');
+    return reply.send(createReadStream(PACKED_COMMAND));
+  });
 
   const web = parts.web ?? BUILT_WEB_APP;
   const hasWeb = existsSync(`${web}/index.html`);

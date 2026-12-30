@@ -104,6 +104,9 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
     };
   });
 
+  /** What the command needs to sign someone in. The client ID is public. */
+  app.get('/api/cli', async () => ({ clientId: config.login?.clientId ?? null }));
+
   /** Finds the exact version and a saved result, without starting anything. */
   app.get('/api/lookup', strict, async (request) => {
     const info = await find(lookup.parse(request.query).package);
