@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+/* Colours are named after ingredients. Results also have their own shape, so colour is never the only sign. */
+:root {
+  color-scheme: light dark;
+  --porcelain: #f3f5f1;
+  --plate: #ffffff;
+  --rim: #d9ded6;
+  --rim-strong: #8b958c;
+  --ink: #1b211d;
+  --ink-soft: #505a53;
+  --aubergine: #4b2447;
+  --aubergine-hover: #351832;
+  --aubergine-tint: #eee5ec;
+  --on-aubergine: #ffffff;
+  --spinach: #23643a;
+  --spinach-tint: #e2efe4;
+  --turmeric: #7d5200;
+  --turmeric-tint: #fbedc8;
+  --paprika: #a3271a;
+  --paprika-tint: #fbe3de;
+  --pewter: #4d5861;
+  --pewter-tint: #e6eaec;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --porcelain: #171a18;
+    --plate: #1f2421;
+    --rim: #353c37;
+    --rim-strong: #77827a;
+    --ink: #eef1ec;
+    --ink-soft: #b1bbb3;
+    --aubergine: #dcb3d6;
+    --aubergine-hover: #ecd0e8;
+    --aubergine-tint: #3a2a38;
+    --on-aubergine: #2a1328;
+    --spinach: #8fd3a3;
+    --spinach-tint: #1f3626;
+    --turmeric: #f0c766;
+    --turmeric-tint: #3b2f13;
+    --paprika: #f5a698;
+    --paprika-tint: #43201b;
+    --pewter: #b6c1c9;
+    --pewter-tint: #2b3237;
+  }
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-porcelain: var(--porcelain);
+  --color-plate: var(--plate);
+  --color-rim: var(--rim);
+  --color-rim-strong: var(--rim-strong);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-aubergine: var(--aubergine);
+  --color-aubergine-hover: var(--aubergine-hover);
+  --color-aubergine-tint: var(--aubergine-tint);
+  --color-on-aubergine: var(--on-aubergine);
+  --color-spinach: var(--spinach);
+  --color-spinach-tint: var(--spinach-tint);
+  --color-turmeric: var(--turmeric);
+  --color-turmeric-tint: var(--turmeric-tint);
+  --color-paprika: var(--paprika);
+  --color-paprika-tint: var(--paprika-tint);
+  --color-pewter: var(--pewter);
+  --color-pewter-tint: var(--pewter-tint);
+  --font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, Menlo, monospace;
+}
+
+@layer base {
+  body {
+    @apply bg-porcelain font-sans text-ink antialiased;
+    font-size: 1.0625rem;
+    line-height: 1.55;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-bold;
+    letter-spacing: -0.018em;
+    line-height: 1.15;
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  :focus-visible {
+    outline: 3px solid var(--aubergine);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .button {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-aubergine px-5 font-semibold text-on-aubergine no-underline transition-colors hover:bg-aubergine-hover disabled:opacity-60;
+  }
+  .button-quiet {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-rim-strong bg-transparent px-4 font-semibold text-ink no-underline transition-colors hover:bg-aubergine-tint disabled:opacity-60;
+  }
+  .link {
+    @apply text-aubergine underline decoration-1 underline-offset-4 hover:decoration-2;
+  }
+  .card {
+    @apply rounded-xl border border-rim bg-plate;
+  }
+  .field {
+    @apply min-h-12 w-full rounded-lg border border-rim-strong bg-plate px-4 font-mono text-ink placeholder:text-ink-soft;
+  }
+  /* The torn edge of an order ticket. */
+  .ticket {
+    --tooth: 10px;
+    padding-bottom: var(--tooth);
+    mask:
+      linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom /
+      calc(2 * var(--tooth)) var(--tooth) repeat-x;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -8,8 +8,9 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
-const MONTHS =
-  'January February March April May June July August September October November December'.split(' ');
+const MONTHS = 'January February March April May June July August September October November December'.split(
+  ' ',
+);
 let shown = false;
 
 function format(date) {

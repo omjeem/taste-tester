@@ -7,11 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": [
-      "**",
-      "!**/dist",
-      "!fixtures/traces"
-    ]
+    "includes": ["**", "!**/dist", "!fixtures/traces"]
   },
   "formatter": {
     "indentStyle": "space",
@@ -42,9 +38,7 @@
   },
   "overrides": [
     {
-      "includes": [
-        "sandbox-assets/**"
-      ],
+      "includes": ["sandbox-assets/**"],
       "linter": {
         "rules": {
           "suspicious": {
@@ -52,6 +46,21 @@
           }
         }
       }
+    },
+    {
+      "includes": ["apps/web/src/index.css"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noImportantStyles": "off"
+          }
+        }
+      }
     }
-  ]
+  ],
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  }
 }
