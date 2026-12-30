@@ -37,13 +37,15 @@ fi
 
 rm -f "${logs:?}/${name:?}.strace" "${logs:?}/${name:?}.result"
 
+# The old 32-bit system calls are switched off, because they would get around the limit on socket families.
 # With -D the command itself is the unit's main process, so systemd reports how it really ended.
 # When it ends, anything it left behind gets 2 more seconds, still recorded, and is then killed.
 exec systemd-run --quiet --wait --pipe --collect --expand-environment=no --unit="taste-$name" \
   -p NoNewPrivileges=yes -p RestrictNamespaces=yes -p ProtectProc=invisible -p PrivateDevices=yes \
-  -p "InaccessiblePaths=/.sprite /.fly/bin /.fly/run/system" \
+  -p "InaccessiblePaths=/.sprite /.fly/bin /.fly/run/system /run/systemd /run/dbus" \
   -p "IPAddressDeny=$management" -p "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK" \
   -p "SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register" -p SystemCallErrorNumber=ENOSYS \
+  -p SystemCallArchitectures=native \
   -p KillMode=control-group -p KillSignal=SIGCONT -p TimeoutStopSec=2 -p "RuntimeMaxSec=$secs" \
   -p TasksMax=2048 -p MemoryMax=4G -p LimitFSIZE=512M -p LimitCORE=0 \
   -p "ExecStopPost=/bin/sh -c 'echo \$SERVICE_RESULT \$EXIT_CODE \$EXIT_STATUS >$logs/$name.result'" \

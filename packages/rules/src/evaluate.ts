@@ -224,6 +224,10 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
       const why =
         'Tried to contact npm, for example to look for a newer version. The test machine blocked it.';
       if (input.phase === 'usage') add(null, 'network', host, by, why, true);
+      else if (by.origin === 'package') {
+        const fetches = `Contacted ${host} by itself while it was installed. Some packages fetch their files that way.`;
+        add(null, 'network', host, by, fetches);
+      }
       return;
     }
     const target = port === null || port === 443 ? host : `${host}:${port}`;
@@ -272,6 +276,11 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
     const why =
       'Started a program in a way that keeps it out of the recording. What that program did is unknown.';
     add('sandboxControls', 'escape', 'a hidden program', by, why);
+  }
+  for (const by of activity.forbidden) {
+    const why =
+      'Used old 32-bit system calls. The test machine stops those, so what it would have done is unknown.';
+    add('forbiddenCall', 'process', by.command, by, why, true);
   }
   for (const command of activity.leftRunning) {
     add(
@@ -376,10 +385,8 @@ function isPlainCommand(argv: string[]): boolean {
 
 /** Every program may have its own settings and cache, such as ~/.config/its-name or ~/its-name.config.js. */
 function isOwnPlace(path: string, names: string[]): boolean {
-  const place = (
-    /^\/home\/tester\/(?:\.config\/|\.cache\/|\.local\/(?:share|state)\/|\.)(.+)$/.exec(path) ??
-    /^\/home\/tester\/([^/]+)\.config\.\w+$/.exec(path)
-  )?.[1]?.toLowerCase();
+  const place = (/^\/home\/tester\/(?:\.config\/|\.cache\/|\.local\/(?:share|state)\/|\.)(.+)$/.exec(path) ??
+    /^\/home\/tester\/([^/]+)\.config\.\w+$/.exec(path))?.[1]?.toLowerCase();
   if (!place) return false;
   return names
     .flatMap((name) => name.toLowerCase().replace(/^@/, '').split('/'))

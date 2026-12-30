@@ -28,6 +28,7 @@ const PHRASES: Record<RuleName, (finding: Finding) => string> = {
   unexpectedPath: (f) => `used ${f.target}, which it has no clear reason to use`,
   shellOrDownloadTool: (f) => `started ${f.target.split(' ')[0]?.split('/').at(-1)}`,
   leftRunning: () => 'left a program running in the background',
+  forbiddenCall: (f) => `started ${f.target}, which the test machine had to stop`,
   secretVariable: (f) => `asked for ${f.target}`,
   installScript: () => 'ran an install script',
 };

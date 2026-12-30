@@ -1,6 +1,14 @@
 import { posix } from 'node:path';
 import { baitForms, holdsBait } from './bait.ts';
-import { annotatedPath, type Call, quoted, readCalls, unescapeBytes, unescapeText } from './calls.ts';
+import {
+  annotatedPath,
+  type Call,
+  type Exit,
+  quoted,
+  readCalls,
+  unescapeBytes,
+  unescapeText,
+} from './calls.ts';
 import { type DnsMessage, readDns } from './dns.ts';
 
 /** npm: npm's own work. package: anything the package, its dependencies or their scripts started. */
@@ -42,6 +50,8 @@ export type Activity = {
   leftRunning: string[];
   /** Programs that asked the system to keep a child out of the recording. */
   hidChild: Actor[];
+  /** Programs that were stopped because they used old 32-bit system calls. */
+  forbidden: Actor[];
   /** Commands or hostnames that contained a bait value. */
   baitUses: { where: 'command' | 'hostname'; text: string; by: Actor }[];
 };
@@ -65,7 +75,7 @@ export function readActivity(input: TraceInput): Activity {
   const { calls, exits } = readCalls(input.trace);
   const reader = new ActivityReader(input, calls);
   for (const call of calls) reader.add(call);
-  for (const exit of exits) reader.ended(exit.pid, exit.time);
+  for (const exit of exits) reader.ended(exit);
   return reader.result();
 }
 
@@ -88,6 +98,7 @@ class ActivityReader {
   readonly #dnsSockets = new Map<string, { by: Actor; readable: boolean }>();
   readonly #names = new Map<string, string>();
   readonly #hidChild = new Map<string, Actor>();
+  readonly #forbidden = new Map<string, Actor>();
 
   constructor(input: TraceInput, calls: Call[]) {
     this.#phase = input.phase;
@@ -124,9 +135,12 @@ class ActivityReader {
     else if (read) for (const use of read(call)) this.#file(use, call, process);
   }
 
-  ended(pid: number, time: number): void {
+  ended({ pid, time, how }: Exit): void {
     const process = this.#processes.get(pid);
     if (process?.pid === pid) process.endedAt = time;
+    if (process && how === 'forbidden') {
+      this.#forbidden.set(process.image.actor.command, process.image.actor);
+    }
   }
 
   result(): Activity {
@@ -139,6 +153,7 @@ class ActivityReader {
       env: readEnvLog(this.#envLog),
       leftRunning: this.#leftRunning(),
       hidChild: [...this.#hidChild.values()],
+      forbidden: [...this.#forbidden.values()],
       baitUses: [...this.#baitUses.values()],
     };
   }

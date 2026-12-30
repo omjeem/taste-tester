@@ -4,7 +4,7 @@ import { z } from 'zod';
 z.config({ jitless: true });
 
 /** Bump this whenever scoring changes. Saved results from another version are not reused. */
-export const RULES_VERSION = 3;
+export const RULES_VERSION = 4;
 
 export const scanStatus = z.enum(['queued', 'running', 'done', 'failed']);
 export type ScanStatus = z.infer<typeof scanStatus>;

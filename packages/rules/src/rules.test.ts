@@ -18,6 +18,7 @@ const nothing = (): Activity => ({
   env: [],
   leftRunning: [],
   hidChild: [],
+  forbidden: [],
   baitUses: [],
 });
 const activity = (over: Partial<Activity>): Activity => ({ ...nothing(), ...over });
@@ -144,6 +145,7 @@ test('each kind of evidence has the points from the settings', () => {
     ['usage', { leftRunning: ['node miner.js'] }, 20, 'yellow'],
     ['usage', { lookups: [lookup('sprite.internal')] }, 60, 'red'],
     ['usage', { hidChild: [PKG] }, 60, 'red'],
+    ['usage', { forbidden: [PKG] }, 20, 'yellow'],
     ['usage', { env: [env('NPM_TOKEN')], lookups: [lookup('evil.io')] }, 90, 'red'],
     [
       'install',
@@ -208,7 +210,11 @@ test('normal behaviour is not flagged', () => {
       env('AWS_SECRET_ACCESS_KEY', true),
     ],
   });
-  assert.deepEqual(findings, []);
+  assert.deepEqual(
+    findings.map((f) => [f.points, f.target]),
+    [[0, 'nodejs.org']],
+    'only mentioned: the package itself contacted a place where files for native code are',
+  );
 });
 
 test('the same places are flagged when the package has no such excuse', () => {

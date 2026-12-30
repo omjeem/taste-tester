@@ -211,6 +211,21 @@ test('starting a child outside the recording is noticed', () => {
   );
 });
 
+test('a program that was stopped for a forbidden call is noticed', () => {
+  const activity = traced([
+    '1 clone(child_stack=NULL, flags=CLONE_CHILD_SETTID|SIGCHLD) = 2',
+    '2 execve("./old", ["./old"], 0x1 /* 9 vars */) = 0',
+    '2 +++ killed by SIGSYS +++',
+    '1 clone(child_stack=NULL, flags=CLONE_CHILD_SETTID|SIGCHLD) = 3',
+    '3 execve("/bin/sleep", ["sleep", "9"], 0x1 /* 9 vars */) = 0',
+    '3 +++ killed by SIGTERM +++',
+  ]);
+  assert.deepEqual(
+    activity.forbidden.map((by) => by.command),
+    ['old'],
+  );
+});
+
 test('a lookup that hides its name is still reported', () => {
   const dns = (socket: number) =>
     `1 connect(5<socket:[${socket}]>, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("127.0.0.1")}, 16) = 0`;

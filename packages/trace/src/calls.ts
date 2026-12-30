@@ -9,7 +9,8 @@ export type Call = {
   /** The text after the equals sign, for example `-1 ENOENT (No such file or directory)`. */
   result: string;
 };
-export type Exit = { pid: number; time: number; how: 'exited' | 'killed' };
+/** "forbidden" means that the system stopped it for a call that the test machine does not allow at all. */
+export type Exit = { pid: number; time: number; how: 'exited' | 'killed' | 'forbidden' };
 export type CallList = { calls: Call[]; exits: Exit[] };
 
 const LINE = /^(\d+)\s+(\d\d):(\d\d):(\d\d\.\d+)\s+(.*)$/;
@@ -31,6 +32,7 @@ export function readCalls(trace: string): CallList {
 
     if (text.startsWith('+++')) {
       if (text.includes('exited with')) exits.push({ pid, time, how: 'exited' });
+      else if (text.includes('killed by SIGSYS')) exits.push({ pid, time, how: 'forbidden' });
       else if (text.includes('killed by')) exits.push({ pid, time, how: 'killed' });
       continue;
     }

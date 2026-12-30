@@ -15,6 +15,7 @@ export const POINTS = {
   unexpectedPath: 20,
   shellOrDownloadTool: 20,
   leftRunning: 20,
+  forbiddenCall: 20,
   /** During an install only. While a package is used, reading a variable is normal and only noted. */
   secretVariable: 20,
   installScript: 10,
