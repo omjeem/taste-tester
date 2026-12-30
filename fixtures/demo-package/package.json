@@ -1,0 +1,7 @@
+{
+  "name": "taste-demo-dates",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A demo package written for TasteTester. It looks like a small date helper, but misbehaves when it is used inside our sandbox.",
+  "main": "index.js"
+}
