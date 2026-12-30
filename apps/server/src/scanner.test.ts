@@ -94,7 +94,7 @@ test('scans an ordinary package from the queue to a saved result', async () => {
     'network none',
     'run usage-1',
     'kill',
-    'write /home/tester/project/usage-1.mjs',
+    'write /opt/taste-loader/usage-1.mjs',
     'run usage-2',
     'kill',
     'reset taste-test-1 clean-1',

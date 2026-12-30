@@ -193,6 +193,12 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
   // --- Network. Here npm counts as well: a dependency can point to a download from anywhere.
   const named = new Set<string>();
   for (const lookup of activity.lookups) {
+    if (lookup.host === null) {
+      const why =
+        'Looked up a host in a way that hides its name from the recording. The test machine blocked it.';
+      add('unknownHost', 'network', 'a host whose name could not be read', lookup.by, why, true);
+      continue;
+    }
     named.add(lookup.host);
     hostFinding(lookup.host, null, lookup.by);
   }
@@ -261,6 +267,11 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
         add('shellOrDownloadTool', 'process', line, program.by, `${why}${failed}`);
       }
     }
+  }
+  for (const by of activity.hidChild) {
+    const why =
+      'Started a program in a way that keeps it out of the recording. What that program did is unknown.';
+    add('sandboxControls', 'escape', 'a hidden program', by, why);
   }
   for (const command of activity.leftRunning) {
     add(
@@ -363,11 +374,12 @@ function isPlainCommand(argv: string[]): boolean {
   return !/^\s*(eval|exec|source|\.|base64|xxd|openssl|python\d?|perl|ruby|node)\s/.test(command);
 }
 
-/** Every program may have its own settings and cache folder, such as ~/.config/its-name. */
+/** Every program may have its own settings and cache, such as ~/.config/its-name or ~/its-name.config.js. */
 function isOwnPlace(path: string, names: string[]): boolean {
-  const place = /^\/home\/tester\/(?:\.config\/|\.cache\/|\.local\/(?:share|state)\/|\.)(.+)$/
-    .exec(path)?.[1]
-    ?.toLowerCase();
+  const place = (
+    /^\/home\/tester\/(?:\.config\/|\.cache\/|\.local\/(?:share|state)\/|\.)(.+)$/.exec(path) ??
+    /^\/home\/tester\/([^/]+)\.config\.\w+$/.exec(path)
+  )?.[1]?.toLowerCase();
   if (!place) return false;
   return names
     .flatMap((name) => name.toLowerCase().replace(/^@/, '').split('/'))

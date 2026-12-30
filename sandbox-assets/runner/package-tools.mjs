@@ -6,17 +6,17 @@ import { pathToFileURL } from 'node:url';
 
 const MOST_FUNCTIONS = 400;
 export const ITSELF = '(the package itself)';
-const project = pathToFileURL(`${process.cwd()}/index.mjs`);
+/** Belongs to root, so a package cannot replace it. It finds packages through the project's node_modules. */
+const loader = pathToFileURL('/opt/taste-loader/index.mjs');
 
 export async function loadPackage(name) {
-  // index.mjs belongs to the project, so the package is found the way a real project would find it.
-  const { load } = await import(project.href);
+  const { load } = await import(loader.href);
   let loaded;
   try {
     loaded = await load(name);
   } catch (error) {
     if (error?.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error;
-    return { value: createRequire(project)(name), form: 'require' };
+    return { value: createRequire(loader)(name), form: 'require' };
   }
   if ('module.exports' in loaded) return { value: loaded['module.exports'], form: 'require' };
   const named = Object.keys(loaded).filter((key) => key !== 'default');

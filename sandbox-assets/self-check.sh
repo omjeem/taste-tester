@@ -17,6 +17,8 @@ blocked 'use io_uring' perl -e '$p = "\0" x 120; exit(syscall(425, 4, $p) < 0)'
 blocked 'list the recordings' ls /var/log/taste-trace
 blocked 'change a recording' bash -c 'echo x >>/var/log/taste-trace/self-check.strace'
 blocked 'change the hook' bash -c 'echo x >>/opt/taste/env-hook.cjs'
+blocked 'replace the file that loads a package' bash -c 'echo x >/opt/taste-loader/index.mjs'
+blocked 'add a file next to it' touch /opt/taste-loader/usage-9.mjs
 blocked 'read the bait list' cat /etc/taste/bait.json
 blocked "read another user's files" ls /home/sprite
 blocked 'see the recorder' pgrep -x strace

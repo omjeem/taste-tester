@@ -221,7 +221,8 @@ export class Scanner {
         return (await use({ tool: 'run_cli', reason, argv, seconds: LIMITS.cli })).outcome;
       },
       runUsageScript: async (reason, code) => {
-        const path = `${PROJECT}/usage-${++scripts}.mjs`;
+        // Never in the project folder: the package could have put a link there, and we write as root.
+        const path = `/opt/taste-loader/usage-${++scripts}.mjs`;
         await this.#parts.sandbox.writeFile(run.sprite, path, code);
         const { outcome, output } = await use({
           tool: 'run_usage_script',
@@ -289,6 +290,9 @@ export class Scanner {
       phase,
     });
     const input = { stepId, activity, baitCopies: recording.baitCopies };
+    const gap =
+      'It wrote so many files that not all of them could be searched for copies of the fake secrets.';
+    if (!recording.baitSearchComplete && !run.notTested.includes(gap)) run.notTested.push(gap);
     if (phase === 'install') run.installed = installedPackages(activity.files.map((file) => file.path));
     run.steps[phase].push(input);
     this.#evaluate(run, phase);

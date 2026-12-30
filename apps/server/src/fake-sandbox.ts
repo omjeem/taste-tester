@@ -36,5 +36,5 @@ export function recording(name: string, change: Partial<Recording> = {}): Record
   const data = readFileSync(new URL(`../../../fixtures/traces/${name}.json.gz`, import.meta.url));
   const saved = JSON.parse(gunzipSync(data).toString()) as Recording;
   const marker = /AKIA(TB[A-Z2-7]{8})/.exec(saved.trace ?? '')?.[1] ?? 'none';
-  return { ...saved, baitMarker: marker, ...change };
+  return { ...saved, baitMarker: marker, baitSearchComplete: true, ...change };
 }

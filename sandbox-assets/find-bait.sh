@@ -11,5 +11,6 @@ patterns=/var/lib/taste/bait-patterns
   console.log([marker, Buffer.from(marker).toString("hex"), ...base64].join("\n"));
 ' >"$patterns"
 known=$("$node" -p 'JSON.parse(require("fs").readFileSync("/etc/taste/bait.json", "utf8")).files.join("\n")')
-timeout 20 grep -rlaiF -f "$patterns" /home/tester /tmp /var/tmp /dev/shm 2>/dev/null |
+# Prints "!incomplete" when there was too much to search in time.
+{ timeout 20 grep -rlaiF -f "$patterns" /home/tester /tmp /var/tmp /dev/shm 2>/dev/null || [ $? -ne 124 ] || echo '!incomplete'; } |
   grep -vxF "$known" | head -50 || true

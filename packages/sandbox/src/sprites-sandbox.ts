@@ -210,7 +210,8 @@ class SpritesSandbox implements Sandbox {
       envLog: unpack(saved.env) ?? '',
       output: saved.output,
       baitMarker: saved.marker,
-      baitCopies: saved.baitCopies,
+      baitCopies: saved.baitCopies.filter((path) => path !== '!incomplete'),
+      baitSearchComplete: !saved.baitCopies.includes('!incomplete'),
     };
   }
 

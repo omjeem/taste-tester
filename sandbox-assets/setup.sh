@@ -47,11 +47,17 @@ install -o root -g root -m 700 find-bait.sh /usr/local/sbin/taste-find-bait
 install -o root -g root -m 644 env-hook.cjs package-tools.mjs run-import.mjs run-usage.mjs self-check.sh /opt/taste/
 install -o root -g root -m 600 collect.mjs /var/lib/taste/collect.mjs
 
+# The file that loads a package, and later the test scripts, must be out of the package's reach. An install
+# script could swap them, or plant a link so that a write by root lands somewhere else. This folder belongs to
+# root and only borrows the project's node_modules.
+install -d -o root -g root -m 755 /opt/taste-loader
+printf 'export const load = (name) => import(name);\n' >/opt/taste-loader/index.mjs
+ln -sfn /home/tester/project/node_modules /opt/taste-loader/node_modules
+
 say 'Creating the bait'
 "$node" bait.mjs
 printf '{\n  "name": "project",\n  "version": "1.0.0",\n  "private": true\n}\n' >/home/tester/project/package.json
-printf 'export const load = (name) => import(name);\n' >/home/tester/project/index.mjs
-chown tester:tester /home/tester/project/package.json /home/tester/project/index.mjs
+chown tester:tester /home/tester/project/package.json
 
 apt-get clean
 echo "$version" >/var/lib/taste/ready

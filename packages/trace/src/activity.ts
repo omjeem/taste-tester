@@ -10,7 +10,12 @@ export type Actor = { origin: Origin; command: string };
 /** check: only looked whether it exists. change: created, moved, deleted or changed its permissions. */
 export type FileUseKind = 'check' | 'list' | 'read' | 'write' | 'change';
 export type FileUse = { path: string; kind: FileUseKind; ok: boolean; by: Actor };
-export type Lookup = { host: string; answered: boolean; by: Actor };
+export type Lookup = {
+  /** Null when a program asked in a way that hides the name from the recording. */
+  host: string | null;
+  answered: boolean;
+  by: Actor;
+};
 export type Connection = {
   address: string;
   port: number;
@@ -35,6 +40,8 @@ export type Activity = {
   env: EnvRead[];
   /** Programs that were still running when the main command had ended. */
   leftRunning: string[];
+  /** Programs that asked the system to keep a child out of the recording. */
+  hidChild: Actor[];
   /** Commands or hostnames that contained a bait value. */
   baitUses: { where: 'command' | 'hostname'; text: string; by: Actor }[];
 };
@@ -77,8 +84,10 @@ class ActivityReader {
   readonly #programs = new Map<string, Program>();
   readonly #installScripts = new Map<string, { command: string; folder: string }>();
   readonly #baitUses = new Map<string, Activity['baitUses'][number]>();
-  readonly #dnsSockets = new Set<string>();
+  /** Connections to a DNS server, and whether a readable question was seen on them. */
+  readonly #dnsSockets = new Map<string, { by: Actor; readable: boolean }>();
   readonly #names = new Map<string, string>();
+  readonly #hidChild = new Map<string, Actor>();
 
   constructor(input: TraceInput, calls: Call[]) {
     this.#phase = input.phase;
@@ -104,7 +113,10 @@ class ActivityReader {
     const read = READERS[call.name];
     if (call.name === 'execve' || call.name === 'execveat') this.#program(call, process);
     else if (call.name === 'chdir') this.#changeFolder(call, process);
-    else if (call.name === 'getcwd')
+    // The recorder is not attached to a child that is started like this. Ordinary programs never do it.
+    else if (/^clone3?$/.test(call.name) && call.args.join().includes('CLONE_UNTRACED')) {
+      this.#hidChild.set(process.image.actor.command, process.image.actor);
+    } else if (call.name === 'getcwd')
       process.folder = unescapeText(quoted(call.args[0])[0] ?? '') || process.folder;
     else if (call.name === 'connect') this.#connect(call, process);
     else if (call.name.startsWith('send')) this.#send(call, process);
@@ -120,12 +132,13 @@ class ActivityReader {
   result(): Activity {
     return {
       files: [...this.#files.values()],
-      lookups: [...this.#lookups.values()],
+      lookups: [...this.#lookups.values(), ...this.#hiddenLookups()],
       connections: [...this.#connections.values()],
       programs: [...this.#programs.values()],
       installScripts: [...this.#installScripts.values()],
       env: readEnvLog(this.#envLog),
       leftRunning: this.#leftRunning(),
+      hidChild: [...this.#hidChild.values()],
       baitUses: [...this.#baitUses.values()],
     };
   }
@@ -247,7 +260,9 @@ class ActivityReader {
     }
     if (target.port === 53) {
       const socket = socketName(call.args[0]);
-      if (socket) this.#dnsSockets.add(socket);
+      if (socket && !this.#dnsSockets.has(socket)) {
+        this.#dnsSockets.set(socket, { by: process.image.actor, readable: false });
+      }
       return;
     }
     this.#connection(target, process);
@@ -260,13 +275,24 @@ class ActivityReader {
       this.#dnsSockets.has(socketName(call.args[0]) ?? '');
     if (target && 'port' in target && target.port !== 53) this.#connection(target, process);
     if (!isDns) return;
+    const socket = this.#dnsSockets.get(socketName(call.args[0]) ?? '');
     for (const message of dnsMessages(call)) {
       if (message.response) continue;
+      if (socket) socket.readable = true;
       const by = process.image.actor;
       const key = `${by.origin} ${message.host}`;
       if (!this.#lookups.has(key)) this.#lookups.set(key, { host: message.host, answered: false, by });
       if (holdsBait(message.host, this.#bait)) this.#baitUse('hostname', message.host, by);
     }
+  }
+
+  /** Go programs, for example, ask with write(), which is not recorded because every program uses it for everything. */
+  #hiddenLookups(): Lookup[] {
+    const actors = new Map<string, Actor>();
+    for (const { by, readable } of this.#dnsSockets.values()) {
+      if (!readable) actors.set(`${by.origin} ${by.command}`, by);
+    }
+    return [...actors.values()].map((by) => ({ host: null, answered: false, by }));
   }
 
   #receive(call: Call): void {

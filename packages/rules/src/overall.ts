@@ -20,7 +20,10 @@ const PHRASES: Record<RuleName, (finding: Finding) => string> = {
     `${f.note.startsWith('Looked for') ? 'looked for' : 'opened'} ${f.target} (a place where secrets are kept)`,
   baitFound: () => 'copied a fake secret that we planted',
   secretThenHost: () => 'read a secret-like variable and tried to reach an unknown host',
-  sandboxControls: () => 'tried to reach the controls of the test machine',
+  sandboxControls: (f) =>
+    f.target === 'a hidden program'
+      ? 'tried to hide from the recording'
+      : 'tried to reach the controls of the test machine',
   unknownHost: (f) => `tried to contact ${f.target}`,
   unexpectedPath: (f) => `used ${f.target}, which it has no clear reason to use`,
   shellOrDownloadTool: (f) => `started ${f.target.split(' ')[0]?.split('/').at(-1)}`,

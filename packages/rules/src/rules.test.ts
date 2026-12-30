@@ -17,6 +17,7 @@ const nothing = (): Activity => ({
   installScripts: [],
   env: [],
   leftRunning: [],
+  hidChild: [],
   baitUses: [],
 });
 const activity = (over: Partial<Activity>): Activity => ({ ...nothing(), ...over });
@@ -134,6 +135,7 @@ test('each kind of evidence has the points from the settings', () => {
     ['usage', { files: [file('/home/tester/notes.txt')] }, 20, 'yellow'],
     ['usage', { lookups: [lookup('evil.io')] }, 30, 'yellow'],
     ['install', { lookups: [lookup('evil.io', NPM)] }, 30, 'yellow'],
+    ['usage', { lookups: [{ host: null, answered: false, by: PKG }] }, 30, 'yellow'],
     ['usage', { programs: [program(['curl', 'x'])] }, 20, 'yellow'],
     ['usage', { programs: [program(['/bin/sh', '-c', 'id | sort'])] }, 20, 'yellow'],
     ['install', { env: [env('GITHUB_TOKEN')] }, 20, 'yellow'],
@@ -141,6 +143,7 @@ test('each kind of evidence has the points from the settings', () => {
     ['install', { env: [env('toJSON', true), env('GITHUB_TOKEN', true)] }, 20, 'yellow'],
     ['usage', { leftRunning: ['node miner.js'] }, 20, 'yellow'],
     ['usage', { lookups: [lookup('sprite.internal')] }, 60, 'red'],
+    ['usage', { hidChild: [PKG] }, 60, 'red'],
     ['usage', { env: [env('NPM_TOKEN')], lookups: [lookup('evil.io')] }, 90, 'red'],
     [
       'install',
@@ -281,6 +284,7 @@ test('a program may use its own settings folder, but not the place of another on
     '.cache/puppeteer/chrome',
     '.puppeteerrc',
     '.local/share/puppeteer',
+    'puppeteer.config.cjs',
   ]) {
     assert.equal(touch(own), 0, own);
   }
@@ -290,6 +294,8 @@ test('a program may use its own settings folder, but not the place of another on
     '.config/puppeteers-friend',
     '.bashrc',
     'puppeteer',
+    'puppeteers-friend.config.js',
+    'other/puppeteer.config.js',
     '.config/configstore/x.json',
   ]) {
     assert.equal(touch(other), 20, other);

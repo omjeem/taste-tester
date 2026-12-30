@@ -200,6 +200,33 @@ test('reads hostnames from DNS messages, and addresses from the answers', () => 
   );
 });
 
+test('starting a child outside the recording is noticed', () => {
+  const activity = traced([
+    '1 clone(child_stack=NULL, flags=CLONE_UNTRACED|SIGCHLD) = 7',
+    '1 clone3({flags=CLONE_VM|CLONE_VFORK, exit_signal=SIGCHLD}, 88) = 8',
+  ]);
+  assert.deepEqual(
+    activity.hidChild.map((by) => by.command),
+    ['node x.js'],
+  );
+});
+
+test('a lookup that hides its name is still reported', () => {
+  const dns = (socket: number) =>
+    `1 connect(5<socket:[${socket}]>, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("127.0.0.1")}, 16) = 0`;
+  const query = String.raw`"\7\1\1\0\0\1\0\0\0\0\0\0\3www\7example\3com\0\0\1\0\1"`;
+  const activity = traced([
+    dns(20),
+    dns(21),
+    dns(22),
+    `1 sendto(5<socket:[22]>, ${query}, 33, 0, NULL, 0) = 33`,
+  ]);
+  assert.deepEqual(
+    activity.lookups.map((l) => l.host),
+    ['www.example.com', null],
+  );
+});
+
 test('notices a bait value in a command or a hostname, also when it was encoded', () => {
   const hex = Buffer.from(MARKER).toString('hex');
   const base64 = Buffer.from(`xy${MARKER}zzzz`).toString('base64');

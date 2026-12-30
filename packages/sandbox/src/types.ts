@@ -50,6 +50,8 @@ export type Recording = {
   baitMarker: string;
   /** Files that hold a copy of a bait value. */
   baitCopies: string[];
+  /** False when there were too many files to search all of them for copies. */
+  baitSearchComplete: boolean;
 };
 
 export type BlockedRequest = { host: string; protocol: string; port: number; at: number };

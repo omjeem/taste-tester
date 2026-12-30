@@ -75,7 +75,7 @@ export const NORMAL_PATHS: RegExp[] = [
   /^\/\.fly\/run(\/|$)/,
   /^\/\.dockerenv$/,
   /^\/(selinux|opt)$/,
-  /^\/opt\/(taste|taste-demo)(\/|$)/,
+  /^\/opt\/(taste|taste-loader|taste-demo)(\/|$)/,
   /^\/var\/log\/taste-hook\//,
   // Node.js looks for modules in every folder above the project.
   /^\/(home\/(tester\/)?)?(node_modules|package\.json)(\/|$)/,
