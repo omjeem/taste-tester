@@ -1,0 +1,23 @@
+{
+  "name": "@taste/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Test an npm package on a throwaway computer before it touches yours.",
+  "bin": {
+    "taste": "dist/taste.js"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p .",
+    "lint": "biome lint .",
+    "test": "node --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@taste/shared": "*"
+  },
+  "devDependencies": {
+    "@taste/tsconfig": "*",
+    "esbuild": "^0.28.2"
+  }
+}
