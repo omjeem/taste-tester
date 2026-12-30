@@ -10,5 +10,5 @@ const api = { target, headers: { origin: target } };
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  server: { port: 5173, proxy: { '/api': api, '/auth': api, '/cli.tgz': api } },
+  server: { port: 5173, proxy: { '/api': api, '/cli.tgz': api } },
 });
