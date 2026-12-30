@@ -1,0 +1,25 @@
+{
+  "name": "@taste/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/main.ts",
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "typecheck": "tsc -p .",
+    "lint": "biome lint .",
+    "test": "node --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@taste/config": "*",
+    "@taste/db": "*",
+    "@taste/shared": "*",
+    "fastify": "^5.12.10"
+  },
+  "devDependencies": {
+    "@taste/tsconfig": "*"
+  }
+}
