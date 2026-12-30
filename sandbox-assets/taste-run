@@ -1,0 +1,53 @@
+#!/bin/bash
+# taste-run <name> <max-seconds> <command...>
+#
+# Root only. Runs one command as `tester`, recorded by strace and cut off from the Sprite's management API.
+# Afterwards /var/log/taste-trace/<name>.result holds "<result> <how it ended> <code>", written by systemd.
+set -eu
+name=$1 secs=$2
+shift 2
+[[ $name =~ ^[a-z0-9-]{1,40}$ && $secs =~ ^[0-9]{1,3}$ ]] || { echo 'taste-run: bad name or time limit' >&2; exit 98; }
+
+logs=/var/log/taste-trace
+management=198.18.0.0/15 # sprite.internal and every other *.sprite.internal address
+
+# Makes blocked calls fail at once instead of hanging. It is lost at every restart, so set it on every run.
+ip rule show | grep -q "$management.*prohibit" ||
+  ip rule add pref 100 uidrange 1-4294967294 to "$management" prohibit
+
+# Only curl's exit code 7 (could not connect) proves that the API is out of reach. Anything else: do not run.
+code=0
+setpriv --reuid=tester --regid=tester --clear-groups \
+  curl -s -m 2 -o /dev/null http://198.18.0.1/services || code=$?
+[ "$code" -eq 7 ] || { echo "taste-run: the management API may be reachable (curl exit $code)" >&2; exit 97; }
+
+vars=(
+  HOME=/home/tester USER=tester LOGNAME=tester SHELL=/bin/bash LANG=C.UTF-8 TERM=dumb
+  "PATH=$(cat /etc/taste/node-bin):/usr/local/bin:/usr/bin:/bin"
+  TASTE_SANDBOX=1 "TASTE_LOG=/var/log/taste-hook/$name"
+  "NODE_OPTIONS=--require /opt/taste/env-hook.cjs"
+)
+# Bait variables, one NAME=value per line.
+while IFS= read -r line; do vars+=("$line"); done </etc/taste/bait.env
+# These certificates exist only while a network policy is active, and are new after every restart.
+ca=/.fly/run/egress
+if [ -e $ca/extra-ca.pem ]; then
+  vars+=("NODE_EXTRA_CA_CERTS=$ca/extra-ca.pem" "SSL_CERT_FILE=$ca/ca-bundle.pem" "CURL_CA_BUNDLE=$ca/ca-bundle.pem")
+fi
+
+rm -f "${logs:?}/${name:?}.strace" "${logs:?}/${name:?}.result"
+
+# With -D the command itself is the unit's main process, so systemd reports how it really ended.
+# When it ends, anything it left behind gets 2 more seconds, still recorded, and is then killed.
+exec systemd-run --quiet --wait --pipe --collect --expand-environment=no --unit="taste-$name" \
+  -p NoNewPrivileges=yes -p RestrictNamespaces=yes -p ProtectProc=invisible -p PrivateDevices=yes \
+  -p "InaccessiblePaths=/.sprite /.fly/bin /.fly/run/system" \
+  -p "IPAddressDeny=$management" -p "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK" \
+  -p "SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register" -p SystemCallErrorNumber=ENOSYS \
+  -p KillMode=control-group -p KillSignal=SIGCONT -p TimeoutStopSec=2 -p "RuntimeMaxSec=$secs" \
+  -p TasksMax=2048 -p MemoryMax=4G -p LimitFSIZE=512M -p LimitCORE=0 \
+  -p "ExecStopPost=/bin/sh -c 'echo \$SERVICE_RESULT \$EXIT_CODE \$EXIT_STATUS >$logs/$name.result'" \
+  -p WorkingDirectory=/home/tester/project \
+  /usr/bin/strace -D --kill-on-exit -f -y -tt -s 1024 -u tester \
+  -e trace=%file,%network,%process,io_uring_setup -o "$logs/$name.strace" \
+  /usr/bin/env -i "${vars[@]}" "$@"
