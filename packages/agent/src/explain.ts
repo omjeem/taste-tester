@@ -53,8 +53,8 @@ export async function explain(input: ExplainInput): Promise<string | null> {
 
 /** A package can try to talk the model into praising it, through a file name for example. That text is dropped. */
 export function isHonest(text: string, verdict: Verdict): boolean {
-  if (/\b(safe|safely|secure|verified|trustworthy|trusted|harmless|legitimate|benign)\b/i.test(text))
-    return false;
+  if (/\b(safe|safely|secure|verified|trustworthy|trusted|harmless|benign)\b/i.test(text)) return false;
+  if (/\b(is|be|are|looks?|seems?|appears?)( to be)?( an?)? legitimate\b/i.test(text)) return false;
   if (/https?:|www\.|<|\bnpm (i|install)\b/i.test(text)) return false;
   return (
     verdict === 'green' ||

@@ -237,4 +237,6 @@ test('an explanation that promises safety or contradicts the result is dropped',
   assert.equal(await ask([{ explanation: good }], 0), null, 'nothing to explain');
   assert.equal(isHonest('Nothing suspicious was seen in this test.', 'green'), true);
   assert.equal(isHonest('Run npm install other-thing instead of this one.', 'red'), false);
+  assert.equal(isHonest('Some packages contact a server for legitimate reasons.', 'red'), true);
+  assert.equal(isHonest('This appears to be a legitimate library.', 'yellow'), false);
 });
