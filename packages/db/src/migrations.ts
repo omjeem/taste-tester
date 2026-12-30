@@ -1,0 +1,93 @@
+/** Each entry runs once, in order. Never edit one that has been released: add a new one instead. */
+export const migrations: string[] = [
+  `
+  CREATE TABLE users (
+    id TEXT PRIMARY KEY,
+    workos_user_id TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    name TEXT,
+    created_at INTEGER NOT NULL
+  ) STRICT;
+
+  CREATE TABLE scans (
+    id TEXT PRIMARY KEY,
+    package TEXT NOT NULL,
+    version TEXT NOT NULL,
+    rules_version INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'failed')),
+    stage TEXT NOT NULL DEFAULT 'waiting',
+    trigger TEXT NOT NULL CHECK (trigger IN ('user', 'preset', 'admin')),
+    demo INTEGER NOT NULL DEFAULT 0,
+    install_verdict TEXT,
+    usage_verdict TEXT,
+    verdict TEXT,
+    score INTEGER,
+    summary TEXT,
+    explanation TEXT,
+    coverage TEXT,
+    not_tested TEXT NOT NULL DEFAULT '[]',
+    description TEXT,
+    published_at INTEGER,
+    install_scripts TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    -- A failed or unfinished scan can never carry a verdict.
+    CHECK (status = 'done' OR verdict IS NULL)
+  ) STRICT;
+
+  -- Two requests for the same version at the same time can only ever create one scan.
+  CREATE UNIQUE INDEX scans_one_active ON scans (package, version, rules_version)
+    WHERE status IN ('queued', 'running');
+  CREATE INDEX scans_by_package ON scans (package, version, finished_at);
+  CREATE INDEX scans_by_status ON scans (status, created_at);
+
+  CREATE TABLE steps (
+    id INTEGER PRIMARY KEY,
+    scan_id TEXT NOT NULL REFERENCES scans (id) ON DELETE CASCADE,
+    phase TEXT NOT NULL CHECK (phase IN ('install', 'usage')),
+    tool TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    script TEXT,
+    exit_code INTEGER,
+    timed_out INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX steps_by_scan ON steps (scan_id, id);
+
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY,
+    scan_id TEXT NOT NULL REFERENCES scans (id) ON DELETE CASCADE,
+    step_id INTEGER REFERENCES steps (id) ON DELETE CASCADE,
+    phase TEXT NOT NULL CHECK (phase IN ('install', 'usage')),
+    type TEXT NOT NULL,
+    target TEXT NOT NULL,
+    process TEXT NOT NULL,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    points INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX events_by_scan ON events (scan_id, id);
+
+  CREATE TABLE user_scans (
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    scan_id TEXT NOT NULL REFERENCES scans (id) ON DELETE CASCADE,
+    requested_at INTEGER NOT NULL,
+    -- 1 when this request started a new scan, which counts towards the daily limit.
+    started INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, scan_id)
+  ) STRICT;
+  CREATE INDEX user_scans_by_time ON user_scans (user_id, requested_at);
+
+  CREATE TABLE sprites (
+    name TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('unprepared', 'free', 'busy', 'broken')),
+    clean_checkpoint_id TEXT,
+    scan_id TEXT REFERENCES scans (id) ON DELETE SET NULL,
+    last_error TEXT,
+    updated_at INTEGER NOT NULL
+  ) STRICT;
+  `,
+];
