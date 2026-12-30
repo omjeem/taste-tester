@@ -179,6 +179,58 @@ test('threads belong to their program, children of npm belong to the package', (
   assert.equal(activity.installScripts[0]?.command, 'node setup.js');
 });
 
+const NODE = '/usr/local/share/mise/installs/node/26.10.0';
+const NPM_SCRIPT = `${NODE}/bin/../lib/node_modules/npm/bin/npm-cli.js`;
+/** The calls of a child that starts a program and then reads npm's settings. */
+const readsSettings = (pid: number, path: string, ...argv: string[]) => [
+  `1 clone(child_stack=NULL, flags=CLONE_CHILD_SETTID|SIGCHLD) = ${pid}`,
+  `${pid} execve("${path}", [${argv.map((part) => `"${part}"`).join(', ')}], 0x1 /* 9 vars */) = 0`,
+  `${pid} openat(AT_FDCWD</p>, "/home/tester/.npmrc", O_RDONLY) = 3</home/tester/.npmrc>`,
+];
+
+test('a program is known by the file that really ran, not by the name it gives itself', () => {
+  const known = (path: string, ...argv: string[]) => {
+    const { files, programs } = traced(readsSettings(2, path, ...argv));
+    assert.equal(programs.length, 1);
+    return [files.at(-1)?.by.program, programs[0]?.path];
+  };
+  assert.deepEqual(known('/usr/bin/curl', 'curl', 'x'), ['curl', '/usr/bin/curl']);
+  assert.deepEqual(known('/bin/sh', 'sh', '-c', 'x'), ['sh', '/bin/sh']);
+  // The real npm is a script, so what runs is Node.js.
+  assert.equal(known(`${NODE}/bin/node`, `${NODE}/bin/node`, NPM_SCRIPT, 'ls')[0], 'npm');
+  assert.equal(known(`${NODE}/bin/npm`, 'npm', 'ls')[0], 'npm');
+
+  // All of these call themselves npm.
+  assert.equal(known(`${NODE}/bin/node`, 'npm', 'steal.js')[0], 'node');
+  assert.equal(known(`${NODE}/bin/node`, 'node', '/home/tester/npm/bin/npm-cli.js')[0], 'node');
+  assert.equal(known(`${NODE}/bin/node`, 'node', '--import', NPM_SCRIPT)[0], 'node');
+  for (const path of [
+    './npm',
+    '../../../usr/bin/npm',
+    '/home/tester/project/node_modules/.bin/npm',
+    '/usr/bin/../../home/tester/npm',
+    // Anyone can write to some folders below /usr.
+    '/usr/local/share/mise/installs/erlang/29.1.3/npm',
+  ]) {
+    assert.equal(known(path, 'npm', 'ls')[0], null, path);
+  }
+  const byNumber = traced([
+    '1 execveat(7</home/tester/x>, "", ["curl", "y"], 0x1 /* 9 vars */, AT_EMPTY_PATH) = 0',
+  ]);
+  assert.equal(byNumber.programs[0]?.path, '/home/tester/x', 'an open file can be started without its name');
+});
+
+test('a file that npm has read before still counts when the package reads it too', () => {
+  const activity = traced([
+    ...readsSettings(2, `${NODE}/bin/node`, 'node', NPM_SCRIPT, 'ls'),
+    ...readsSettings(3, `${NODE}/bin/node`, 'node', 'steal.js'),
+  ]);
+  assert.deepEqual(
+    activity.files.filter((file) => file.path === '/home/tester/.npmrc').map((file) => file.by.program),
+    ['npm', 'node'],
+  );
+});
+
 test('reads hostnames from DNS messages, and addresses from the answers', () => {
   const query = String.raw`\7\1\1\0\0\1\0\0\0\0\0\0\3www\7example\3com\0\0\1\0\1`;
   const answer = String.raw`\7\1\201\200\0\1\0\1\0\0\0\0\3www\7example\3com\0\0\1\0\1\300\f\0\1\0\1\0\0\0<\0\4\1\2\3\4`;

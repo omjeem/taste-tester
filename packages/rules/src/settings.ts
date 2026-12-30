@@ -87,7 +87,10 @@ export const NORMAL_PATHS: RegExp[] = [
   /^\/home\/tester\/\.(cache\/node-gyp|node-gyp)(\/|$)/,
 ];
 
-/** Files that a well-known program reads for itself. A package that starts it did not ask for them. */
+/**
+ * Files that a well-known program reads for itself. A package that starts it did not ask for them. This only counts for
+ * the system's own copy of the program, never for something that just has its name.
+ */
 export const NORMAL_FOR_PROGRAM: Record<string, RegExp[]> = {
   curl: [/\/\.curlrc$/, /\/\.config\/curlrc$/, /\/\.ssh\/known_hosts$/, /\/\.netrc$/],
   wget: [/\/\.wgetrc$/, /\/\.netrc$/, /\/\.wget-hsts$/],
@@ -130,7 +133,7 @@ export const DOWNLOAD_TOOLS = new Set([
   'tftp',
 ]);
 export const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ash', 'ksh', 'fish', 'csh', 'tcsh']);
-/** Programs that start shells as part of their normal work. */
+/** Programs that start shells as part of their normal work. Only the system's own copies count. */
 export const SHELL_PARENTS = new Set([
   'make',
   'gmake',
@@ -140,9 +143,6 @@ export const SHELL_PARENTS = new Set([
   'g++',
   'cc',
   'c++',
-  'npm',
-  'npx',
-  'node-gyp',
   'sh',
   'bash',
   'dash',

@@ -13,7 +13,13 @@ import { type DnsMessage, readDns } from './dns.ts';
 
 /** npm: npm's own work. package: anything the package, its dependencies or their scripts started. */
 export type Origin = 'npm' | 'package';
-export type Actor = { origin: Origin; command: string };
+export type Actor = {
+  origin: Origin;
+  /** How it was started. A program can be given any name, so this is only for showing. */
+  command: string;
+  /** Which of the system's own programs it really is, such as "npm" or "curl". Null for all others. */
+  program: string | null;
+};
 
 /** check: only looked whether it exists. change: created, moved, deleted or changed its permissions. */
 export type FileUseKind = 'check' | 'list' | 'read' | 'write' | 'change';
@@ -31,7 +37,13 @@ export type Connection = {
   host: string | null;
   by: Actor;
 };
-export type Program = { argv: string[]; ok: boolean; by: Actor };
+export type Program = {
+  argv: string[];
+  /** The file that was started. */
+  path: string;
+  ok: boolean;
+  by: Actor;
+};
 export type EnvRead = {
   name: string;
   file: string /** Copied together with every other variable. */;
@@ -65,6 +77,15 @@ export type TraceInput = {
 };
 
 const PROJECT = '/home/tester/project';
+/**
+ * Where the system keeps its own programs. A package under test cannot change these folders, which is not true for
+ * everything below /usr.
+ */
+const NODE_FOLDER = '/usr/local/share/mise/installs/node/[^/]+';
+const SYSTEM_PROGRAM = new RegExp(`^(?:(?:/usr(?:/local)?)?/s?bin|${NODE_FOLDER}/bin)/([^/]+)$`);
+const NPM_SCRIPT = new RegExp(
+  String.raw`^${NODE_FOLDER}/(?:bin/np[mx]|lib/node_modules/npm/bin/np[mx]-(?:cli|prefix)\.js)$`,
+);
 /** Longer than any normal gap between a program's end and the end of its helpers. */
 const LEFT_RUNNING_AFTER_SECONDS = 1;
 
@@ -174,7 +195,10 @@ class ActivityReader {
       pid,
       parent,
       folder: parent?.folder ?? PROJECT,
-      image: parent?.image ?? { argv: [], actor: { origin: 'package', command: 'unknown program' } },
+      image: parent?.image ?? {
+        argv: [],
+        actor: { origin: 'package', command: 'unknown program', program: null },
+      },
       endedAt: null,
     };
     this.#processes.set(pid, process);
@@ -184,8 +208,12 @@ class ActivityReader {
   #program(call: Call, process: Process): void {
     const at = call.name === 'execveat' ? 2 : 1;
     const argv = quoted(call.args[at]).map(unescapeText);
-    const path = unescapeText(quoted(call.args[at - 1])[0] ?? '');
+    const given = unescapeText(quoted(call.args[at - 1])[0] ?? '');
+    // An open file can be started without its name. The recording shows which one it was.
+    const folder = at === 2 ? annotatedPath(call.args[0]) : null;
+    const path = this.#absolute(given, folder ?? process.folder);
     if (argv.length === 0) argv.push(path);
+    const program = systemProgram(given || path, argv);
     const ok = call.result.startsWith('0');
 
     if (process.pid === this.#rootPid && !this.#rootStarted) {
@@ -194,7 +222,7 @@ class ActivityReader {
       if (!ok) return;
       this.#rootStarted = true;
       const origin = this.#phase === 'install' ? 'npm' : 'package';
-      process.image = { argv, actor: { origin, command: shorten(argv) } };
+      process.image = { argv, actor: { origin, command: shorten(argv), program } };
       return;
     }
 
@@ -202,7 +230,7 @@ class ActivityReader {
     // npm only starts programs to run a package's install scripts, or git for dependencies that live there.
     const startedByNpm = before.origin === 'npm' && process.pid !== this.#rootPid;
     const origin = startedByNpm && basename(argv[0]) !== 'git' ? 'package' : before.origin;
-    const actor: Actor = { origin, command: shorten(argv) };
+    const actor: Actor = { origin, command: shorten(argv), program };
 
     if (startedByNpm && basename(argv[0]) === 'sh' && argv[1] === '-c') {
       if (ok) {
@@ -211,9 +239,9 @@ class ActivityReader {
       }
     } else {
       // A shell looks for a program in one folder after another. Only the last word on it matters.
-      const key = `${process.pid} ${argv.join('\0')}`;
-      const known = this.#programs.get(key);
-      if (!known?.ok) this.#programs.set(key, { argv, ok, by: before });
+      const key = [process.pid, ...argv].join('\0');
+      this.#programs.delete(key);
+      this.#programs.set(ok ? `${key}\0${path}` : key, { argv, path, ok, by: before });
     }
     if (holdsBait(argv.join('\n'), this.#bait)) this.#baitUse('command', shorten(argv, 300), before);
     if (ok) process.image = { argv, actor };
@@ -254,7 +282,8 @@ class ActivityReader {
 
   #addFile(path: string, kind: FileUseKind, ok: boolean, process: Process): void {
     const by = process.image.actor;
-    const key = `${by.origin}\0${kind}\0${path}`;
+    // Per program: npm may read some files that a package has no reason to read as well.
+    const key = `${by.origin}\0${by.program}\0${kind}\0${path}`;
     const known = this.#files.get(key);
     if (!known) this.#files.set(key, { path, kind, ok, by });
     else if (ok) known.ok = true;
@@ -476,6 +505,13 @@ function readEnvLog(log: string): EnvRead[] {
 }
 
 const basename = (path: string | undefined): string => posix.basename(path ?? '');
+
+/** Only a full path is believed, because a program can change the folder that a shorter one starts from. */
+function systemProgram(path: string, argv: string[]): string | null {
+  const name = SYSTEM_PROGRAM.exec(posix.normalize(path))?.[1] ?? null;
+  // npm is a script, so what really runs is Node.js with npm's file as its first argument.
+  return name === 'node' && NPM_SCRIPT.test(posix.normalize(argv[1] ?? '')) ? 'npm' : name;
+}
 
 /** One readable line for a command, with the program's folder left out. */
 function shorten(argv: string[], limit = 160): string {

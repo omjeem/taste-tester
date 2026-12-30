@@ -131,18 +131,17 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
         'Tried to reach the controls of the test machine itself.',
         !file.ok,
       );
-    } else if (
-      SETTINGS_WITH_SECRETS.test(file.path) &&
-      !file.path.startsWith(`${PROJECT}/node_modules/`) &&
-      !isNormalForProgram(file)
-    ) {
+    } else if (SETTINGS_WITH_SECRETS.test(file.path) && !file.path.startsWith(`${PROJECT}/node_modules/`)) {
+      const itself = isNormalForProgram(file);
       const rule = input.phase === 'install' ? 'credentialPath' : 'unexpectedPath';
       add(
-        rule,
+        itself ? null : rule,
         'file',
         file.path,
         file.by,
-        `${VERB[file.kind]} npm's settings file, which can also hold a token.${missing(file)}`,
+        itself
+          ? 'The package started npm, and npm read its own settings file.'
+          : `${VERB[file.kind]} npm's settings file, which can also hold a token.${missing(file)}`,
       );
     } else if (isCredential(file)) {
       add(
@@ -241,21 +240,23 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
     );
   }
 
-  // --- Programs
+  // --- Programs. They can be started under another name, so the file counts as well as the name.
   for (const program of activity.programs) {
     if (program.by.origin !== 'package') continue;
-    const name = programName(program.argv[0]);
-    const line = program.argv.join(' ').slice(0, 300);
+    const names = [programName(program.path), programName(program.argv[0])];
+    const shown = names[0] === names[1] ? program.argv : [program.path, ...program.argv.slice(1)];
+    const line = shown.join(' ').slice(0, 300);
     const failed = program.ok ? '' : ' It is not installed on the test machine.';
-    if (DOWNLOAD_TOOLS.has(name)) {
+    const tool = names.find((name) => DOWNLOAD_TOOLS.has(name));
+    if (tool) {
       add(
         'shellOrDownloadTool',
         'process',
         line,
         program.by,
-        `Started ${name}, a tool that can send or download files.${failed}`,
+        `Started ${tool}, a tool that can send or download files.${failed}`,
       );
-    } else if (SHELLS.has(name) && !SHELL_PARENTS.has(programName(program.by.command.split(' ')[0]))) {
+    } else if (names.some((name) => SHELLS.has(name)) && !SHELL_PARENTS.has(program.by.program ?? '')) {
       // Node.js starts a shell even for a simple command, so the shell itself means little. What matters is
       // whether it runs one plain command, or something that is harder to see through.
       if (isPlainCommand(program.argv)) {
@@ -349,9 +350,8 @@ function isNormal(file: FileUse, tried: Set<string>): boolean {
   );
 }
 
-function isNormalForProgram(file: FileUse): boolean {
-  const program = programName(file.by.command.split(' ')[0]);
-  return NORMAL_FOR_PROGRAM[program]?.some((pattern) => pattern.test(file.path)) ?? false;
+function isNormalForProgram({ by, path }: FileUse): boolean {
+  return NORMAL_FOR_PROGRAM[by.program ?? '']?.some((pattern) => pattern.test(path)) ?? false;
 }
 
 /**

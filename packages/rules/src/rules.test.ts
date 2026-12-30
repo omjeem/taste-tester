@@ -6,8 +6,8 @@ import type { Coverage, Phase } from '@taste/shared';
 import { type Activity, type Actor, type FileUseKind, readActivity } from '@taste/trace';
 import { evaluatePhase, overallResult, type PhaseResult } from './index.ts';
 
-const PKG: Actor = { origin: 'package', command: 'node index.js' };
-const NPM: Actor = { origin: 'npm', command: 'node npm-cli.js install x' };
+const PKG: Actor = { origin: 'package', command: 'node index.js', program: 'node' };
+const NPM: Actor = { origin: 'npm', command: 'node npm-cli.js install x', program: 'npm' };
 
 const nothing = (): Activity => ({
   files: [],
@@ -24,7 +24,12 @@ const nothing = (): Activity => ({
 const activity = (over: Partial<Activity>): Activity => ({ ...nothing(), ...over });
 const file = (path: string, kind: FileUseKind = 'read', by = PKG, ok = true) => ({ path, kind, ok, by });
 const lookup = (host: string, by = PKG) => ({ host, answered: false, by });
-const program = (argv: string[], by = PKG) => ({ argv, ok: true, by });
+const program = (argv: string[], by = PKG, path = `/usr/bin/${argv[0]?.split('/').at(-1)}`) => ({
+  argv,
+  path,
+  ok: true,
+  by,
+});
 const env = (name: string, bulk = false) => ({
   name,
   file: '/home/tester/project/node_modules/x/i.js:1:1',
@@ -184,7 +189,7 @@ test('normal behaviour is not flagged', () => {
       file('/home/tester/.cache/node-gyp/26.10.0/include/node.h'),
       file('/home/tester/.npm/_logs/x', 'write', NPM),
       file('/home/tester/.npmrc', 'read', NPM),
-      file('/home/tester/.curlrc', 'read', { origin: 'package', command: 'curl https://x' }),
+      file('/home/tester/.curlrc', 'read', { origin: 'package', command: 'curl https://x', program: 'curl' }),
       // Looking for a settings file in the project and every folder above it.
       ...['/home/tester/project', '/home/tester', '/home', ''].map((dir) =>
         file(`${dir}/.toolrc`, 'read', PKG, false),
@@ -200,7 +205,7 @@ test('normal behaviour is not flagged', () => {
     connections: [{ address: '127.0.0.1', port: 4000, host: null, by: PKG }],
     programs: [
       program(['git', '--version']),
-      program(['sh', '-c', 'cc x.c'], { origin: 'package', command: 'make all' }),
+      program(['sh', '-c', 'cc x.c'], { origin: 'package', command: 'make all', program: 'make' }),
     ],
     env: [
       env('NODE_ENV'),
@@ -231,6 +236,7 @@ test('the same places are flagged when the package has no such excuse', () => {
         file('/home/tester/.ssh/id_rsa', 'read', {
           origin: 'package',
           command: 'curl -T /home/tester/.ssh/id_rsa',
+          program: 'curl',
         }),
       ],
     },
@@ -271,6 +277,34 @@ test('a shell counts only when it can hide something', () => {
     0,
     'the curl itself is recorded and flagged on its own',
   );
+});
+
+test('npm may read its own settings, also when a package starts it, but nothing else may do so in its name', () => {
+  const reads = (command: string, real: string | null) => {
+    const by: Actor = { origin: 'package', command, program: real };
+    const files = ['/home/tester/project/.npmrc', '/home/tester/.npmrc', '/home/tester/.gitconfig'];
+    const { verdict, findings } = evaluate('install', { files: files.map((path) => file(path, 'read', by)) });
+    if (verdict === 'green') assert.equal(findings.length, 2, 'it is still shown, without points');
+    return verdict;
+  };
+  assert.equal(reads('node /usr/x/npm-cli.js ls', 'npm'), 'green');
+  assert.equal(reads('npm steal.js', 'node'), 'red', 'Node.js that calls itself npm');
+  assert.equal(reads('npm ls', null), 'red', 'a program called npm that the package brought along');
+  const curl: Actor = { origin: 'package', command: 'curl x', program: null };
+  assert.equal(evaluate('usage', { files: [file('/home/tester/.netrc', 'read', curl)] }).verdict, 'red');
+});
+
+test('a shell or a download tool counts under any name', () => {
+  const started = (path: string, ...argv: string[]) =>
+    evaluate('usage', { programs: [program(argv, PKG, path)] }).findings.find((f) => f.points > 0);
+  assert.match(started('/usr/bin/curl', 'editor', 'https://x')?.note ?? '', /^Started curl,/);
+  assert.equal(started('/usr/bin/curl', 'editor', 'https://x')?.target, '/usr/bin/curl https://x');
+  assert.equal(started('/bin/sh', 'editor', '-c', 'a; b')?.points, 20);
+  assert.equal(started('/home/tester/x', 'curl', 'https://x')?.points, 20, 'the name alone is enough');
+  assert.equal(started('/usr/bin/editor', 'editor', 'x'), undefined);
+  const pretends: Actor = { origin: 'package', command: 'make all', program: 'node' };
+  const hidden = evaluate('usage', { programs: [program(['sh', '-c', 'a; b'], pretends)] });
+  assert.equal(hidden.score, 20, 'only the real make may start shells');
 });
 
 test('a program may use its own settings folder, but not the place of another one', () => {
