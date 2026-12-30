@@ -73,6 +73,9 @@ export async function buildApp(parts: AppParts): Promise<FastifyInstance> {
       },
     });
   }
+  // The file plugin would answer "/" itself, with an error, because it is a folder.
+  if (hasWeb)
+    app.get('/', (_request, reply) => reply.header('cache-control', 'no-cache').sendFile('index.html'));
   app.setNotFoundHandler((request, reply) => {
     const isPage = request.method === 'GET' && !/^\/(api|auth|assets)(\/|$)/.test(request.url);
     // The web app decides what to show for a path, including its own "not found" page.

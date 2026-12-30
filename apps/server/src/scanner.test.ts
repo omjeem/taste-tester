@@ -121,7 +121,7 @@ test('evidence is linked to the step where it was seen', async () => {
       ['install', 'node install.js', 10, false],
     ],
   );
-  assert.match(report.summary ?? '', /^When it was used it opened ~\/\.ssh\/id_rsa/);
+  assert.match(report.summary ?? '', /^When it was used, it opened ~\/\.ssh\/id_rsa/);
 });
 
 test('a scan that could not finish has no verdict, keeps its evidence and is cleaned up', async () => {

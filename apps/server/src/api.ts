@@ -200,7 +200,7 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
     return {
       scans: store.scansFor(user.id),
       usedToday: store.startedToday(user.id),
-      dailyLimit: config.dailyScanLimit,
+      dailyLimit: auth.isAdmin(user) ? null : config.dailyScanLimit,
     };
   });
 
