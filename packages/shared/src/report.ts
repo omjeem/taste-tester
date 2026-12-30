@@ -53,7 +53,10 @@ export type Step = z.infer<typeof step>;
 
 export const coverage = z.object({
   total: z.number().int(),
+  /** Called the way the README describes. */
   tested: z.array(z.string()),
+  /** Only called with simple sample values, which is a weaker test. */
+  sampled: z.array(z.string()),
   untested: z.array(z.string()),
 });
 export type Coverage = z.infer<typeof coverage>;
@@ -108,6 +111,24 @@ export function resultText(scan: Pick<ScanSummary, 'status' | 'verdict'>): strin
   if (scan.status === 'running') return 'Testing now';
   if (scan.status === 'failed' || !scan.verdict) return FAILED_TEXT;
   return VERDICT_TEXT[scan.verdict];
+}
+
+/** What was tried, in one sentence. It never makes a sampled function sound tested. */
+export function coverageText({ total, tested, sampled }: Coverage): string {
+  if (total === 0) return 'It offers no functions to call.';
+  if (total === 1) {
+    if (tested.length > 0) return 'Its only function was tested.';
+    return sampled.length > 0
+      ? 'Its only function was called with sample values only.'
+      : 'Its only function was not called.';
+  }
+  const parts: string[] = [];
+  if (tested.length > 0) parts.push(`${tested.length} of its ${total} functions tested`);
+  if (sampled.length > 0) {
+    const what = tested.length > 0 ? `${sampled.length} more` : `${sampled.length} of its ${total} functions`;
+    parts.push(`${what} called with sample values only`);
+  }
+  return parts.length > 0 ? `${parts.join(', ')}.` : `None of its ${total} functions were called.`;
 }
 
 const SEVERITY: Record<Verdict, number> = { green: 0, not_tested: 1, yellow: 2, red: 3 };

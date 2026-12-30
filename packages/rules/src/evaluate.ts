@@ -13,6 +13,7 @@ import {
   PROJECT,
   RED_FROM,
   type RuleName,
+  SAMPLE_TEXT,
   SANDBOX_CONTROLS,
   SECRET_VARIABLE,
   SHELL_PARENTS,
@@ -215,6 +216,8 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
     const name = programName(program.argv[0]);
     const line = program.argv.join(' ').slice(0, 300);
     const failed = program.ok ? '' : ' It is not installed on the test machine.';
+    // The package only ran the very text that we passed to it.
+    if (SHELLS.has(name) && program.argv[1] === '-c' && program.argv[2] === SAMPLE_TEXT) continue;
     if (DOWNLOAD_TOOLS.has(name)) {
       add(
         'shellOrDownloadTool',

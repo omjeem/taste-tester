@@ -95,6 +95,8 @@ export const HARMLESS_HOSTS: RegExp[] = [
   /^(localhost|sprite|taste-test-\d+)$/,
   /\.localhost$/,
   /^(.+\.)?example\.(com|net|org)$/,
+  // A single word is not a domain that anyone can own. Our own sample value is one.
+  /^[^.]+$/,
 ];
 
 /** The Sprite's own management API. No package has a reason to know that it exists. */
@@ -139,6 +141,9 @@ export const SHELL_PARENTS = new Set([
 
 export const SECRET_VARIABLE =
   /(SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE_?KEY|API_?KEY|ACCESS_?KEY|CREDENTIAL|DATABASE_URL|CONNECTION_STRING|MNEMONIC|SEED_PHRASE|_PAT$)/i;
+
+/** The text we pass to functions when we try them with sample values. See @taste/agent. */
+export const SAMPLE_TEXT = 'taste-sample';
 
 export type Exception = { package: string; rule: RuleName; target: RegExp; why: string };
 

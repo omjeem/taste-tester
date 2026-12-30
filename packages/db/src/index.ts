@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqli
 import type {
   Coverage,
   Evidence,
+  Phase,
   ScanReport,
   ScanStatus,
   ScanSummary,
@@ -67,7 +68,7 @@ export type FinishedScan = {
   notTested: string[];
 };
 export type NewStep = Omit<Step, 'id'>;
-export type NewEvidence = Omit<Evidence, 'id'>;
+export type NewEvidence = Omit<Evidence, 'id' | 'phase'>;
 export type PackageFilter = { query?: string; verdict?: Verdict; page: number; pageSize: number };
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 export type AdminScan = ScanSummary & { trigger: Trigger; error: string | null; requestedBy: string[] };
@@ -215,10 +216,10 @@ export class Store {
       if (!sprite || !scan) return null;
       const id = text(scan.id);
       const name = text(sprite.name);
-      this.#run(`UPDATE scans SET status = 'running', stage = 'resetting', started_at = ? WHERE id = ?`, [
-        now,
-        id,
-      ]);
+      this.#run(
+        `UPDATE scans SET status = 'running', stage = 'resetting', attempts = attempts + 1, started_at = ? WHERE id = ?`,
+        [now, id],
+      );
       this.#run(`UPDATE sprites SET status = 'busy', scan_id = ?, updated_at = ? WHERE name = ?`, [
         id,
         now,
@@ -253,13 +254,15 @@ export class Store {
     return Number(result.lastInsertRowid);
   }
 
-  addEvidence(scanId: string, items: NewEvidence[]): void {
+  /** Replaces the evidence of one phase. The rules look at the whole phase again after every step. */
+  setEvidence(scanId: string, phase: Phase, items: NewEvidence[]): void {
     this.#transaction(() => {
+      this.#run('DELETE FROM events WHERE scan_id = ? AND phase = ?', [scanId, phase]);
       for (const e of items) {
         this.#run(
           `INSERT INTO events (scan_id, step_id, phase, type, target, process, blocked, points, note)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [scanId, e.stepId, e.phase, e.type, e.target, e.process, e.blocked ? 1 : 0, e.points, e.note],
+          [scanId, e.stepId, phase, e.type, e.target, e.process, e.blocked ? 1 : 0, e.points, e.note],
         );
       }
     });
@@ -317,8 +320,12 @@ export class Store {
     });
   }
 
-  runningScanIds(): string[] {
-    return this.#all(`SELECT id FROM scans WHERE status = 'running'`).map((row) => text(row.id));
+  /** Scans that were running when the server stopped. */
+  interrupted(): { id: string; attempts: number }[] {
+    return this.#all(`SELECT id, attempts FROM scans WHERE status = 'running'`).map((row) => ({
+      id: text(row.id),
+      attempts: number(row.attempts),
+    }));
   }
 
   // --- Reading results ----------------------------------------------------

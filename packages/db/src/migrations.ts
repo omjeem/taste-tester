@@ -90,4 +90,8 @@ export const migrations: string[] = [
     updated_at INTEGER NOT NULL
   ) STRICT;
   `,
+  `
+  -- How often a scan was started, so one that keeps bringing the server down is not tried forever.
+  ALTER TABLE scans ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

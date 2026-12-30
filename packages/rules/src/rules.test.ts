@@ -189,10 +189,12 @@ test('normal behaviour is not flagged', () => {
       lookup('registry.npmjs.org', NPM),
       lookup('nodejs.org'),
       lookup('localhost'),
+      lookup('taste-sample'),
       lookup('api.example.com'),
     ],
     connections: [{ address: '127.0.0.1', port: 4000, host: null, by: PKG }],
     programs: [
+      program(['/bin/sh', '-c', 'taste-sample']),
       program(['git', '--version']),
       program(['sh', '-c', 'cc x.c'], { origin: 'package', command: 'make all' }),
     ],
@@ -265,7 +267,7 @@ test('a phase that was not tested is never green, but its evidence still counts'
 
 test('says why in one sentence, and never promises safety', () => {
   const green = evaluate('install', {});
-  const coverage = { total: 8, tested: ['a', 'b', 'c'], untested: ['d'] };
+  const coverage = { total: 4, tested: ['a', 'b', 'c'], sampled: [], untested: ['d'] };
   const results = [
     overallResult({ install: recorded('install-demo', 'd'), usage: recorded('usage-demo', 'd'), coverage }),
     overallResult({ install: green, usage: green, coverage }),
@@ -282,7 +284,7 @@ test('says why in one sentence, and never promises safety', () => {
   );
   assert.equal(
     results[1]?.summary,
-    'Nothing suspicious was seen while installing it and calling 3 of its 8 functions.',
+    'Nothing suspicious was seen while installing and using it. 3 of its 4 functions tested.',
   );
   for (const { summary } of results) assert.doesNotMatch(summary, /\b(safe|secure|verified)\b/i);
 });

@@ -1,4 +1,4 @@
-import { type Coverage, type Verdict, worseVerdict } from '@taste/shared';
+import { type Coverage, coverageText, type Verdict, worseVerdict } from '@taste/shared';
 import type { Finding, PhaseResult } from './evaluate.ts';
 import type { RuleName } from './settings.ts';
 
@@ -53,12 +53,11 @@ function summarise(
   }
   if (parts.length > 0) return parts.join(' ');
 
-  const functions =
-    coverage && coverage.total > 0
-      ? ` and calling ${coverage.tested.length} of its ${coverage.total} functions`
-      : '';
-  if (verdict === 'green')
-    return `Nothing suspicious was seen while installing it${functions || ', loading it'}.`;
+  if (verdict === 'green') {
+    const used = coverage !== null && coverage.tested.length + coverage.sampled.length > 0;
+    const how = used ? 'installing and using it' : 'installing and loading it';
+    return `Nothing suspicious was seen while ${how}.${coverage ? ` ${coverageText(coverage)}` : ''}`;
+  }
   if (install.verdict === 'not_tested')
     return 'Its install script did not run, so the install was not really tested.';
   return 'It installed without anything suspicious, but it could not be loaded, so using it was not tested.';

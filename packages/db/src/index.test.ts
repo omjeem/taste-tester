@@ -189,18 +189,19 @@ test('a retry starts from nothing', () => {
     timedOut: false,
     durationMs: 1.6,
   });
-  store.addEvidence(id, [
-    {
-      stepId,
-      phase: 'install',
-      type: 'file',
-      target: '/x',
-      process: 'node',
-      blocked: false,
-      points: 20,
-      note: 'n',
-    },
-  ]);
+  const evidence = {
+    stepId,
+    type: 'file',
+    target: '/x',
+    process: 'node',
+    blocked: false,
+    points: 20,
+    note: 'n',
+  } as const;
+  store.setEvidence(id, 'install', [evidence, evidence]);
+  store.setEvidence(id, 'usage', [evidence]);
+  store.setEvidence(id, 'install', []);
+  assert.equal(store.report(id)?.evidence[0]?.phase, 'usage', 'each phase is replaced on its own');
   assert.equal(store.report(id)?.evidence.length, 1);
   store.failScan(id, 'stopped', NOW);
   assert.equal(store.requeue(id), true);
