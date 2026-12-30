@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+// Without this zod tries to build code from text, which the security policy of our pages forbids.
+z.config({ jitless: true });
+
 /** Bump this whenever scoring changes. Saved results from another version are not reused. */
 export const RULES_VERSION = 1;
 
@@ -122,6 +125,7 @@ export function coverageText({ total, tested, sampled }: Coverage): string {
       ? 'Its only function was called with sample values only.'
       : 'Its only function was not called.';
   }
+  if (tested.length === total) return `All ${total} of its functions were tested.`;
   const parts: string[] = [];
   if (tested.length > 0) parts.push(`${tested.length} of its ${total} functions tested`);
   if (sampled.length > 0) {

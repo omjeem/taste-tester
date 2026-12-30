@@ -17,7 +17,7 @@ export function overallResult({ install, usage, coverage }: OverallInput): Overa
 
 const PHRASES: Record<RuleName, (finding: Finding) => string> = {
   credentialPath: (f) =>
-    `${f.note.startsWith('Looked for') ? 'looked for' : 'opened'} ${f.target}, where secrets are kept`,
+    `${f.note.startsWith('Looked for') ? 'looked for' : 'opened'} ${f.target} (a place where secrets are kept)`,
   baitFound: () => 'copied a fake secret that we planted',
   secretThenHost: () => 'read a secret-like variable and tried to reach an unknown host',
   sandboxControls: () => 'tried to reach the controls of the test machine',
@@ -37,8 +37,8 @@ function summarise(
 ): string {
   const parts: string[] = [];
   for (const [result, when] of [
-    [install, 'While it was installed it'],
-    [usage, 'When it was used it'],
+    [install, 'While it was installed, it'],
+    [usage, 'When it was used, it'],
   ] as const) {
     const worst = result.findings
       .filter(

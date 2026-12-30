@@ -280,7 +280,7 @@ test('says why in one sentence, and never promises safety', () => {
   );
   assert.equal(
     results[0]?.summary,
-    'When it was used it opened ~/.ssh/id_rsa, where secrets are kept and tried to contact collector.taste-demo.invalid.',
+    'When it was used, it opened ~/.ssh/id_rsa (a place where secrets are kept) and tried to contact collector.taste-demo.invalid.',
   );
   assert.equal(
     results[1]?.summary,

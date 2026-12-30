@@ -103,7 +103,7 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
       stepId: step.stepId,
       type,
       target: friendlyPath(target),
-      process: typeof by === 'string' ? by : by.command,
+      process: typeof by === 'string' ? by : actorName(by),
       blocked,
       points: 0,
       note: exception?.why ?? note,
@@ -315,6 +315,15 @@ function isUpwardSearch(path: string, tried: Set<string>): boolean {
     const name = path.slice(level.length + 1);
     return levels.every((each) => tried.has(`${each}/${name}`));
   });
+}
+
+/** Who did it, in words. Our own runner is not something a reader should have to know. */
+function actorName(by: Actor): string {
+  if (by.origin === 'npm') return 'npm';
+  if (by.command.startsWith('node /opt/taste/run-import.mjs'))
+    return 'the package itself, while it was loaded';
+  if (by.command.startsWith('node /opt/taste/run-usage.mjs')) return 'the package itself, while it was used';
+  return by.command;
 }
 
 function programName(program: string | undefined): string {
