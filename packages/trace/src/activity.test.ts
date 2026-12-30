@@ -128,7 +128,7 @@ test('joins calls that were interrupted by another process', () => {
 test('odd file names cannot confuse the reader', () => {
   const activity = traced([
     String.raw`1 openat(AT_FDCWD</p>, "/home/tester/x\") = 0 <unfinished ...>", O_RDONLY) = -1 ENOENT (No such file or directory)`,
-    String.raw`1 openat(AT_FDCWD</p>, "/home/tester/a, b) = 5", O_RDONLY) = 3</home/tester/a, b) = 5>`,
+    '1 openat(AT_FDCWD</p>, "/home/tester/a, b) = 5", O_RDONLY) = 3</home/tester/a, b) = 5>',
     String.raw`1 openat(AT_FDCWD</p>, "/home/tester/\303\251\n", O_RDONLY) = 3</home/tester/\303\251\n>`,
   ]);
   assert.deepEqual(paths(activity), [
