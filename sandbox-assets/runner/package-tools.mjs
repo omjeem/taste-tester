@@ -57,6 +57,13 @@ export function watchCalls(value, names, called) {
     const known = wrapped.get(name);
     if (known?.fn === fn) return known.proxy;
     const proxy = standIn(fn, {
+      // Some packages export a ready-made object that is also a function, as in pkg.logger.info().
+      get: (_target, key) => {
+        const member = fn[key];
+        if (typeof key === 'string' && typeof member === 'function' && !(key in Function.prototype))
+          called.add(name);
+        return member;
+      },
       apply: (_target, self, args) => {
         called.add(name);
         return Reflect.apply(fn, self === owner() ? value : self, args);

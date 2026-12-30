@@ -2,6 +2,7 @@ import type { Llm } from '@taste/llm';
 import type { Coverage } from '@taste/shared';
 import { z } from 'zod';
 import { checkCode, withoutFences, wrapCode } from './check-code.ts';
+import { isHonest } from './explain.ts';
 import { EXPLORE_INSTRUCTIONS, explorePrompt, type PastStep } from './prompt.ts';
 import { sampleScript } from './samples.ts';
 import type { Explored, ImportOutcome, Subject, UsageTools } from './types.ts';
@@ -39,6 +40,7 @@ export async function explore(input: ExploreInput): Promise<Explored> {
   let tested = loaded.ok;
   let triedCli = false;
   let guided = false;
+  let withoutProgress = 0;
 
   for (let step = 2; input.llm && step <= MAX_STEPS && input.secondsLeft() > ENOUGH_SECONDS; step++) {
     const untested = loaded.functions.filter((name) => !called.has(name));
@@ -49,8 +51,11 @@ export async function explore(input: ExploreInput): Promise<Explored> {
 
     if (next.tool === 'run_usage_script' && next.code && loaded.ok) {
       const outcome = await tools.runUsageScript(next.reason, wrapCode(next.code));
-      for (const name of outcome.called) called.add(name);
+      const before = called.size;
+      for (const name of outcome.called) if (loaded.functions.includes(name)) called.add(name);
       history.push({ tool: next.tool, reason: next.reason, outcome });
+      withoutProgress = called.size > before ? 0 : withoutProgress + 1;
+      if (withoutProgress === 2) break;
     } else if (next.tool === 'run_cli' && subject.commands.length > 0 && !triedCli) {
       const outcome = await tools.runCli(next.reason);
       triedCli = true;
@@ -75,6 +80,12 @@ export async function explore(input: ExploreInput): Promise<Explored> {
   }
   return { tested, coverage: loaded.ok ? coverageOf(loaded.functions, called, sampled) : null, guided };
 }
+
+const PLAIN_REASONS: Record<Decision['tool'], string> = {
+  run_usage_script: 'Try more of its functions.',
+  run_cli: 'Try the command that it adds.',
+  finish: 'Another step would not show anything new.',
+};
 
 type State = {
   loaded: ImportOutcome;
@@ -108,6 +119,8 @@ async function decide(input: ExploreInput, llm: Llm, state: State): Promise<Deci
       input.log?.(`The language model could not choose a step: ${(error as Error).message}`);
       return null;
     }
+    // These words end up in the report, so they follow the same rule as the rest of it.
+    if (!isHonest(answer.reason, 'green')) answer = { ...answer, reason: PLAIN_REASONS[answer.tool] };
     if (answer.tool !== 'run_usage_script') return answer;
     const code = withoutFences(answer.code ?? '');
     problem = code.trim() ? checkCode(code) : 'there was no code.';

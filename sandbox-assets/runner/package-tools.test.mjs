@@ -57,6 +57,17 @@ test('classes, "this" and object keys keep working', () => {
   assert.equal(new Child('y').hi(), 'hi y');
 });
 
+test('using a member of a function counts as using it, looking at it does not', () => {
+  const log = Object.assign(() => 'plain', { info: () => 'info', level: 1 });
+  const { pkg, called } = watched({ log, other() {} });
+  assert.equal(pkg.log.level, 1);
+  assert.equal('info' in pkg.log, true);
+  assert.equal(String(pkg.log).length > 0, true);
+  assert.deepEqual([...called], []);
+  assert.equal(pkg.log.info(), 'info');
+  assert.deepEqual([...called], ['log']);
+});
+
 test('frozen packages work, and unknown functions fail as usual', () => {
   const { pkg, called } = watched(Object.freeze({ f: () => 'ok' }));
   assert.equal(pkg.f(), 'ok');

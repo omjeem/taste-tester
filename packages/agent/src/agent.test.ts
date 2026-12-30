@@ -105,11 +105,25 @@ test('stops when every function was tested, and after five steps at most', async
   await run(done, model([{ tool: 'run_usage_script', code: 'pkg.a()' }]).llm);
   assert.deepEqual(done.log, ['import', 'script: because']);
 
-  const endless = tools(['a', 'b']);
-  const { llm, asked } = model([{ tool: 'run_usage_script', code: 'pkg.a()' }]);
-  await run(endless, llm);
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const long = tools(names);
+  const { llm, asked } = model(names.map((name) => ({ tool: 'run_usage_script', code: `pkg.${name}()` })));
+  await run(long, llm);
   assert.equal(asked.length, MAX_STEPS - 1);
-  assert.equal(endless.log.filter((line) => line.startsWith('script')).length, MAX_STEPS - 1);
+});
+
+test('stops after two steps that reach nothing new', async () => {
+  const parts = tools(['a', 'b']);
+  const { llm, asked } = model([{ tool: 'run_usage_script', code: 'pkg.a()' }]);
+  await run(parts, llm);
+  assert.equal(asked.length, 3);
+  assert.equal(parts.log.at(-1), 'samples');
+});
+
+test('a reason that promises too much is replaced', async () => {
+  const parts = tools(['a']);
+  await run(parts, model([{ tool: 'finish', reason: 'All functions were tested and verified.' }]).llm);
+  assert.equal(parts.log[1], 'finish: Another step would not show anything new.');
 });
 
 test('a model that fails never fails the scan', async () => {
