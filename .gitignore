@@ -4,8 +4,8 @@
 !.env.example
 .claude
 
-# Local notes
-docs/SPEC.md
+# Development docs stay local
+docs/
 
 # Data
 data/
