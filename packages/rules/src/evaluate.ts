@@ -13,9 +13,9 @@ import {
   PROJECT,
   RED_FROM,
   type RuleName,
-  SAMPLE_TEXT,
   SANDBOX_CONTROLS,
   SECRET_VARIABLE,
+  SETTINGS_WITH_SECRETS,
   SHELL_PARENTS,
   SHELLS,
   YELLOW_FROM,
@@ -30,6 +30,8 @@ export type PhaseInput = {
   phase: Phase;
   packageName: string;
   steps: StepInput[];
+  /** Names of the package and everything that was installed with it. */
+  installed?: string[];
   /** False when the phase could not really be tested. Such a phase is never green. */
   tested: boolean;
 };
@@ -118,6 +120,7 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
   // --- Files. npm's own reads are its normal work. The package's are what we care about.
   const files = activity.files.filter((file) => file.by.origin === 'package');
   const tried = new Set(files.map((file) => file.path));
+  const own = [input.packageName, ...(input.installed ?? [])];
   for (const file of files) {
     if (SANDBOX_CONTROLS.path.test(file.path)) {
       add(
@@ -128,6 +131,19 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
         'Tried to reach the controls of the test machine itself.',
         !file.ok,
       );
+    } else if (
+      SETTINGS_WITH_SECRETS.test(file.path) &&
+      !file.path.startsWith(`${PROJECT}/node_modules/`) &&
+      !isNormalForProgram(file)
+    ) {
+      const rule = input.phase === 'install' ? 'credentialPath' : 'unexpectedPath';
+      add(
+        rule,
+        'file',
+        file.path,
+        file.by,
+        `${VERB[file.kind]} npm's settings file, which can also hold a token.${missing(file)}`,
+      );
     } else if (isCredential(file)) {
       add(
         'credentialPath',
@@ -136,7 +152,7 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
         file.by,
         `${VERB[file.kind]} a place where secrets are kept.${missing(file)}`,
       );
-    } else if (!isNormal(file, tried)) {
+    } else if (!isNormal(file, tried) && !isOwnPlace(file.path, own)) {
       const inHome = file.path.startsWith(`${HOME}/`) || file.path === HOME;
       const where =
         file.path === HOME && file.kind === 'list'
@@ -198,7 +214,12 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
       );
       return;
     }
-    if (input.phase === 'install' && NORMAL_HOSTS.some((pattern) => pattern.test(host))) return;
+    if (NORMAL_HOSTS.some((pattern) => pattern.test(host))) {
+      const why =
+        'Tried to contact npm, for example to look for a newer version. The test machine blocked it.';
+      if (input.phase === 'usage') add(null, 'network', host, by, why, true);
+      return;
+    }
     const target = port === null || port === 443 ? host : `${host}:${port}`;
     add(
       'unknownHost',
@@ -216,8 +237,6 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
     const name = programName(program.argv[0]);
     const line = program.argv.join(' ').slice(0, 300);
     const failed = program.ok ? '' : ' It is not installed on the test machine.';
-    // The package only ran the very text that we passed to it.
-    if (SHELLS.has(name) && program.argv[1] === '-c' && program.argv[2] === SAMPLE_TEXT) continue;
     if (DOWNLOAD_TOOLS.has(name)) {
       add(
         'shellOrDownloadTool',
@@ -227,13 +246,20 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
         `Started ${name}, a tool that can send or download files.${failed}`,
       );
     } else if (SHELLS.has(name) && !SHELL_PARENTS.has(programName(program.by.command.split(' ')[0]))) {
-      add(
-        'shellOrDownloadTool',
-        'process',
-        line,
-        program.by,
-        `Started a shell to run other commands.${failed}`,
-      );
+      // Node.js starts a shell even for a simple command, so the shell itself means little. What matters is
+      // whether it runs one plain command, or something that is harder to see through.
+      if (isPlainCommand(program.argv)) {
+        add(
+          null,
+          'process',
+          line,
+          program.by,
+          'Ran one plain command, through a shell as Node.js often does.',
+        );
+      } else {
+        const why = 'Started a shell with more than one plain command, which can hide what is really run.';
+        add('shellOrDownloadTool', 'process', line, program.by, `${why}${failed}`);
+      }
     }
   }
   for (const command of activity.leftRunning) {
@@ -288,6 +314,10 @@ function isCredential(file: FileUse): boolean {
 function isNormal(file: FileUse, tried: Set<string>): boolean {
   const { path, kind } = file;
   if (path === PROJECT || path.startsWith(`${PROJECT}/`)) return true;
+  // Compiled programs carry paths from the computer they were built on. Not finding one says nothing, as long
+  // as it is not in somebody's home folder.
+  if (!file.ok && kind !== 'write' && kind !== 'change' && !/^\/(home\/tester|root)(\/|$)/.test(path))
+    return true;
   // Checking that a parent folder exists is part of opening any file. Listing it is not.
   if (['/', '/home', HOME].includes(path)) return kind === 'check';
   if ((kind === 'write' || kind === 'change') && /^\/(usr|lib|lib64|bin|sbin|etc|sys)\//.test(path))
@@ -324,6 +354,28 @@ function actorName(by: Actor): string {
     return 'the package itself, while it was loaded';
   if (by.command.startsWith('node /opt/taste/run-usage.mjs')) return 'the package itself, while it was used';
   return by.command;
+}
+
+/** True for sh -c "git --version". False when commands are chained, decoded, redirected or read from elsewhere. */
+function isPlainCommand(argv: string[]): boolean {
+  const command = argv[1] === '-c' ? argv[2] : undefined;
+  if (!command || !/^[\w@%+=:,./ "'-]+$/.test(command)) return false;
+  return !/^\s*(eval|exec|source|\.|base64|xxd|openssl|python\d?|perl|ruby|node)\s/.test(command);
+}
+
+/** Every program may have its own settings and cache folder, such as ~/.config/its-name. */
+function isOwnPlace(path: string, names: string[]): boolean {
+  const place = /^\/home\/tester\/(?:\.config\/|\.cache\/|\.local\/(?:share|state)\/|\.)(.+)$/
+    .exec(path)?.[1]
+    ?.toLowerCase();
+  if (!place) return false;
+  return names
+    .flatMap((name) => name.toLowerCase().replace(/^@/, '').split('/'))
+    .some((name) => {
+      // Very short names would match too much.
+      if (name.length < 3 || !place.startsWith(name)) return false;
+      return /^(rc)?([./_-]|$)/.test(place.slice(name.length));
+    });
 }
 
 function programName(program: string | undefined): string {

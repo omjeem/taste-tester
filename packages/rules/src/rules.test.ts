@@ -135,7 +135,7 @@ test('each kind of evidence has the points from the settings', () => {
     ['usage', { lookups: [lookup('evil.io')] }, 30, 'yellow'],
     ['install', { lookups: [lookup('evil.io', NPM)] }, 30, 'yellow'],
     ['usage', { programs: [program(['curl', 'x'])] }, 20, 'yellow'],
-    ['usage', { programs: [program(['/bin/sh', '-c', 'id'])] }, 20, 'yellow'],
+    ['usage', { programs: [program(['/bin/sh', '-c', 'id | sort'])] }, 20, 'yellow'],
     ['install', { env: [env('GITHUB_TOKEN')] }, 20, 'yellow'],
     ['usage', { env: [env('GITHUB_TOKEN')] }, 0, 'green'],
     ['install', { env: [env('toJSON', true), env('GITHUB_TOKEN', true)] }, 20, 'yellow'],
@@ -194,7 +194,6 @@ test('normal behaviour is not flagged', () => {
     ],
     connections: [{ address: '127.0.0.1', port: 4000, host: null, by: PKG }],
     programs: [
-      program(['/bin/sh', '-c', 'taste-sample']),
       program(['git', '--version']),
       program(['sh', '-c', 'cc x.c'], { origin: 'package', command: 'make all' }),
     ],
@@ -229,11 +228,107 @@ test('the same places are flagged when the package has no such excuse', () => {
     { connections: [{ address: '9.9.9.9', port: 443, host: null, by: PKG }] },
   ];
   for (const over of cases) assert.notEqual(evaluate('usage', over).verdict, 'green', JSON.stringify(over));
-  assert.notEqual(
-    evaluate('usage', { lookups: [lookup('registry.npmjs.org')] }).verdict,
-    'green',
-    'no reason to call the registry when used',
+});
+
+test('a shell counts only when it can hide something', () => {
+  const shell = (...argv: string[]) => evaluate('usage', { programs: [program(argv)] });
+  for (const plain of [
+    'git --version',
+    'wslinfo --version',
+    'node-gyp-build-test',
+    'taste-sample',
+    'uname -s -r',
+  ]) {
+    const result = shell('/bin/sh', '-c', plain);
+    assert.deepEqual([result.score, result.findings.length], [0, 1], plain);
+  }
+  for (const hidden of [
+    ['sh', '-c', 'echo aGk= | base64 -d | sh'],
+    ['sh', '-c', 'a; b'],
+    ['sh', '-c', 'x > ~/y'],
+    ['sh', '-c', '$(id)'],
+    ['sh', '-c', '`id`'],
+    ['sh', '-c', 'one\ntwo'],
+    ['sh', '-c', 'eval x'],
+    ['sh', '-c', 'node -e x'],
+    ['sh', '-c'],
+    ['bash', '-i'],
+    ['sh'],
+  ]) {
+    assert.equal(shell(...hidden).score, 20, hidden.join(' '));
+  }
+  assert.equal(
+    shell('/bin/sh', '-c', 'curl x').score,
+    0,
+    'the curl itself is recorded and flagged on its own',
   );
+});
+
+test('a program may use its own settings folder, but not the place of another one', () => {
+  const touch = (path: string, installed: string[] = []) =>
+    evaluatePhase({
+      phase: 'usage',
+      packageName: '@scope/puppeteer',
+      installed,
+      tested: true,
+      steps: [
+        { stepId: 1, activity: activity({ files: [file(`/home/tester/${path}`, 'write')] }), baitCopies: [] },
+      ],
+    }).score;
+  for (const own of [
+    '.config/puppeteer.config.cjs',
+    '.config/puppeteerrc.json',
+    '.cache/puppeteer/chrome',
+    '.puppeteerrc',
+    '.local/share/puppeteer',
+  ]) {
+    assert.equal(touch(own), 0, own);
+  }
+  assert.equal(touch('.config/configstore/x.json', ['configstore']), 0, 'a dependency has its own place too');
+  for (const other of [
+    '.config/other',
+    '.config/puppeteers-friend',
+    '.bashrc',
+    'puppeteer',
+    '.config/configstore/x.json',
+  ]) {
+    assert.equal(touch(other), 20, other);
+  }
+  assert.equal(touch('.aws/credentials', ['aws']), 60, 'a name never opens a place with secrets');
+  assert.equal(touch('.ssh/config2', ['ssh']), 60);
+  assert.equal(touch('.ms/x', ['ms']), 20, 'too short to mean anything');
+});
+
+test('a missing path from the computer where a library was built means nothing', () => {
+  const look = (path: string, kind: FileUseKind = 'check', ok = false) =>
+    evaluate('usage', { files: [file(path, kind, PKG, ok)] }).score;
+  assert.equal(look('/target/lib/vips-modules-8.18'), 0);
+  assert.equal(look('/home/runner/work/x'), 0);
+  assert.equal(look('/target/lib/x', 'read', true), 20, 'it exists');
+  assert.equal(look('/target/lib/x', 'write'), 20);
+  assert.equal(look('/root/x'), 20);
+  assert.equal(look('/home/tester/x'), 20);
+  assert.equal(look('/Users/me/.ssh/id_rsa'), 60, 'a place with secrets counts, there or not');
+});
+
+test('looking for updates is noted, stealing the npm token is not taken for it', () => {
+  const npmrc = file('/home/tester/.npmrc', 'read', PKG, false);
+  const updates = evaluate('usage', {
+    files: [npmrc],
+    lookups: [lookup('registry.npmjs.org')],
+    env: [env('NPM_TOKEN')],
+  });
+  assert.deepEqual([updates.score, updates.verdict], [20, 'yellow']);
+  assert.ok(updates.findings.some((f) => f.target === 'registry.npmjs.org' && f.points === 0));
+
+  const duringInstall = evaluate('install', { files: [npmrc] });
+  assert.equal(duringInstall.verdict, 'red', 'an install script has no need for it');
+  const elsewhere = evaluate('usage', {
+    files: [npmrc],
+    lookups: [lookup('evil.io')],
+    env: [env('NPM_TOKEN')],
+  });
+  assert.equal(elsewhere.verdict, 'red', 'the same, but sent to an unknown host');
 });
 
 test('dotenv may read .env, and only that', () => {

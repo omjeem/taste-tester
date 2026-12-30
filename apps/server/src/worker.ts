@@ -18,12 +18,15 @@ export type WorkerParts = {
 export type KeepAwake = { hold(): void; release(): void };
 
 const MOST_ATTEMPTS = 2;
+/** Most problems of a test machine pass by themselves within a few minutes. */
+const REPAIR_AFTER_MS = 3 * 60 * 1000;
 
 /** Takes scans from the queue, one for each free test Sprite, and always cleans up after them. */
 export class Worker {
   readonly #parts: WorkerParts;
   readonly #running = new Set<Promise<void>>();
   #stopped = false;
+  #timer: NodeJS.Timeout | null = null;
 
   constructor(parts: WorkerParts) {
     this.#parts = parts;
@@ -50,6 +53,19 @@ export class Worker {
     const dirty = store.sprites().filter((sprite) => sprite.status === 'busy' || sprite.status === 'broken');
     await Promise.all(dirty.map((sprite) => this.#clean(sprite)));
     this.wake();
+    this.#timer = setInterval(() => void this.repairBroken(), REPAIR_AFTER_MS);
+    this.#timer.unref();
+  }
+
+  /** Tries broken Sprites again while scans are waiting. One is only used after it is proven clean. */
+  async repairBroken(now = Date.now()): Promise<void> {
+    const { store } = this.#parts;
+    if (this.#stopped || store.runningOrQueued() === 0) return;
+    const broken = store
+      .sprites()
+      .filter((s) => s.status === 'broken' && now - s.updatedAt >= REPAIR_AFTER_MS);
+    await Promise.all(broken.map((sprite) => this.#clean(sprite)));
+    if (broken.length > 0) this.wake();
   }
 
   /** Looks for work. Call it whenever a scan was added or a Sprite became free. */
@@ -72,6 +88,7 @@ export class Worker {
 
   stop(): void {
     this.#stopped = true;
+    if (this.#timer) clearInterval(this.#timer);
   }
 
   /** For the admin page: tries to make a Sprite usable again. */

@@ -39,7 +39,8 @@ export async function buildApp(parts: AppParts): Promise<FastifyInstance> {
   const app = Fastify({
     // Requests are logged without headers, so tokens and cookies never reach the log.
     logger: config.production ? { level: 'info' } : { level: 'warn' },
-    trustProxy: config.production,
+    // Believe only the address that the proxy in front of us added. Visitors can write the rest themselves.
+    trustProxy: config.production ? (_address: string, hop: number) => hop === 0 : false,
     bodyLimit: 64 * 1024,
   });
   app.addHook('onSend', async (_request, reply) => {

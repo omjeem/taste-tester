@@ -1,4 +1,3 @@
-/** Also known to the rules, so that running exactly this text is not held against a package. */
 const TEXT = 'taste-sample';
 
 /**

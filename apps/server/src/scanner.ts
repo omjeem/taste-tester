@@ -50,6 +50,8 @@ type Run = {
   steps: Record<Phase, StepInput[]>;
   tested: Record<Phase, boolean>;
   notTested: string[];
+  /** Names of the package and everything that came with it. */
+  installed: string[];
 };
 
 type StepRequest = {
@@ -81,6 +83,7 @@ export class Scanner {
       steps: { install: [], usage: [] },
       tested: { install: false, usage: false },
       notTested: [],
+      installed: [],
     };
 
     await sandbox.reset(run.sprite, sprite.cleanCheckpointId);
@@ -183,7 +186,13 @@ export class Scanner {
         ok: recording.exitCode === 0,
         timedOut: recording.timedOut,
         output: [recording.stdout, recording.stderr].join('\n').trim().slice(0, 4000),
-        evidence: evaluatePhase({ phase: 'usage', packageName: run.info.name, steps: [input], tested: true })
+        evidence: evaluatePhase({
+          phase: 'usage',
+          packageName: run.info.name,
+          installed: run.installed,
+          steps: [input],
+          tested: true,
+        })
           .findings.filter((finding) => finding.rule)
           .slice(0, 10)
           .map((finding) => `${finding.note} (${finding.target})`),
@@ -280,6 +289,7 @@ export class Scanner {
       phase,
     });
     const input = { stepId, activity, baitCopies: recording.baitCopies };
+    if (phase === 'install') run.installed = installedPackages(activity.files.map((file) => file.path));
     run.steps[phase].push(input);
     this.#evaluate(run, phase);
     return { recording, input };
@@ -289,6 +299,7 @@ export class Scanner {
     const result = evaluatePhase({
       phase,
       packageName: run.info.name,
+      installed: run.installed,
       steps: run.steps[phase],
       tested: run.tested[phase],
     });
@@ -311,6 +322,16 @@ export class Scanner {
 }
 
 const secondsUntil = (deadline: number): number => (deadline - Date.now()) / 1000;
+
+/** Every package that npm unpacked, including the ones inside other packages. */
+function installedPackages(paths: string[]): string[] {
+  const names = new Set<string>();
+  for (const path of paths) {
+    for (const [, name] of path.matchAll(/\/node_modules\/((?:@[\w.-]+\/)?\w[\w.-]*)(?=\/)/g))
+      if (name) names.add(name);
+  }
+  return [...names];
+}
 
 /** npm's own error line. It can contain text from the package, so it is only ever shown as plain text. */
 function npmError(recording: Recording): string {

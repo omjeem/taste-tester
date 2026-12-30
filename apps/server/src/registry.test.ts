@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRegistry, DEMO_NAME, RegistryError } from './registry.ts';
+import { cached, createRegistry, DEMO_NAME, RegistryError } from './registry.ts';
 
 const document = {
   'dist-tags': { latest: '2.1.0', next: '3.0.0-rc.1' },
@@ -74,4 +74,20 @@ test('serves the demo package from this repository, never from npm', async () =>
   const { find, asked } = registry();
   const demo = await find(DEMO_NAME, 'latest');
   assert.deepEqual([demo.demo, demo.version, demo.installScripts, asked], [true, '1.0.0', [], []]);
+});
+
+test('remembers an answer for a moment, but not a failure', async () => {
+  const good = registry();
+  const once = cached({ find: ({ name, wanted }) => good.find(name, wanted) });
+  await Promise.all([
+    once.find({ name: 'thing', wanted: 'latest' }),
+    once.find({ name: 'thing', wanted: 'latest' }),
+  ]);
+  await once.find({ name: 'thing', wanted: 'next' });
+  assert.equal(good.asked.length, 2);
+
+  const bad = registry({}, 500);
+  const failing = cached({ find: ({ name, wanted }) => bad.find(name, wanted) });
+  for (let i = 0; i < 2; i++) await assert.rejects(failing.find({ name: 'thing', wanted: 'latest' }));
+  assert.equal(bad.asked.length, 2);
 });

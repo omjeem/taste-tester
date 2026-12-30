@@ -6,7 +6,7 @@ import { RULES_VERSION } from '@taste/shared';
 import { buildApp } from './app.ts';
 import { createKeepAwake } from './keep-awake.ts';
 import { LiveUpdates } from './live.ts';
-import { createRegistry } from './registry.ts';
+import { cached, createRegistry } from './registry.ts';
 import { Scanner } from './scanner.ts';
 import { Worker } from './worker.ts';
 import { createWorkos } from './workos.ts';
@@ -22,7 +22,7 @@ try {
 
   const store = new Store(config.databasePath, RULES_VERSION);
   const sandbox = createSandbox(config.sprites);
-  const registry = createRegistry();
+  const registry = cached(createRegistry());
   const live = new LiveUpdates();
   const onChange = (scanId: string) => live.publish(scanId);
   const scanner = new Scanner({ sandbox, store, registry, llm, onChange });
@@ -52,6 +52,9 @@ try {
   console.log(`TasteTester is running at ${config.publicBaseUrl}`);
   await worker.start(config.sprites.testSprites);
 } catch (error) {
-  console.error(error instanceof ConfigError || error instanceof LlmError ? error.message : error);
+  const busyPort = (error as NodeJS.ErrnoException).code === 'EADDRINUSE';
+  if (busyPort)
+    console.error('Another program already uses this port. Stop it, or set PORT to another number.');
+  else console.error(error instanceof ConfigError || error instanceof LlmError ? error.message : error);
   process.exit(1);
 }

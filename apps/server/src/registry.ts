@@ -81,6 +81,26 @@ export function createRegistry(fetcher: typeof fetch = fetch): Registry {
   };
 }
 
+/** Remembers answers for a moment. The document of a popular package can be tens of megabytes. */
+export function cached(registry: Registry, keepMs = 60_000, most = 200): Registry {
+  const known = new Map<string, { until: number; answer: Promise<PackageInfo> }>();
+  return {
+    find(spec) {
+      const key = `${spec.name}@${spec.wanted}`;
+      const found = known.get(key);
+      if (found && found.until > Date.now()) return found.answer;
+      const answer = registry.find(spec);
+      known.delete(key);
+      known.set(key, { until: Date.now() + keepMs, answer });
+      // A failure may pass, so it is not remembered.
+      answer.catch(() => known.delete(key));
+      const oldest = known.keys().next().value;
+      if (known.size > most && oldest !== undefined) known.delete(oldest);
+      return answer;
+    },
+  };
+}
+
 async function load<T>(fetcher: typeof fetch, name: string): Promise<T> {
   let response: Response;
   try {

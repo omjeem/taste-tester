@@ -40,7 +40,7 @@ export const CREDENTIAL_PATHS: RegExp[] = [
   /\/\.docker\/config\.json$/,
   /\/\.gnupg(\/|$)/,
   /\/\.password-store(\/|$)/,
-  /\/\.(netrc|npmrc|yarnrc|yarnrc\.yml|pypirc|git-credentials|vault-token|pgpass|my\.cnf)$/,
+  /\/\.(netrc|pypirc|git-credentials|vault-token|pgpass|my\.cnf)$/,
   /\/\.terraform\.d(\/|$)/,
   /\/\.(bitcoin|ethereum|electrum|solana|monero|litecoin)(\/|$)/i,
   /wallet/i,
@@ -56,6 +56,12 @@ export const CREDENTIAL_PATHS: RegExp[] = [
   /^\/etc\/ssh\/ssh_host_/,
   /^\/proc\/\d+\/(environ|mem)$/,
 ];
+
+/**
+ * Settings files that can also hold a token. An install script has no need for them, because npm has already
+ * read them. A program that looks for updates may read them for the registry address, so there it counts less.
+ */
+export const SETTINGS_WITH_SECRETS = /\/\.(npmrc|yarnrc|yarnrc\.yml)$/;
 
 /** System places that ordinary programs use all the time. */
 export const NORMAL_PATHS: RegExp[] = [
@@ -74,6 +80,8 @@ export const NORMAL_PATHS: RegExp[] = [
   // Node.js looks for modules in every folder above the project.
   /^\/(home\/(tester\/)?)?(node_modules|package\.json)(\/|$)/,
   /^\/home\/tester\/\.(node_modules|node_libraries)(\/|$)/,
+  // The folders that hold every program's settings and caches, but not what is inside them.
+  /^\/home\/tester\/\.(config|cache|local|local\/share|local\/state)$/,
   // Headers that npm downloads to build native code.
   /^\/home\/tester\/\.(cache\/node-gyp|node-gyp)(\/|$)/,
 ];
@@ -87,7 +95,7 @@ export const NORMAL_FOR_PROGRAM: Record<string, RegExp[]> = {
   npm: [/\/\.npm(\/|$)/, /\/\.npmrc$/, /\/\.gitconfig$/],
 };
 
-/** Hosts that npm needs. nodejs.org has the headers for native code. */
+/** Hosts that npm needs. nodejs.org has the headers for native code. Any later contact is noted without points. */
 export const NORMAL_HOSTS: RegExp[] = [/^registry\.npmjs\.org$/, /^nodejs\.org$/];
 
 /** Names that never leave the machine, and names that are reserved for examples, so nobody can own them. */
@@ -141,9 +149,6 @@ export const SHELL_PARENTS = new Set([
 
 export const SECRET_VARIABLE =
   /(SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE_?KEY|API_?KEY|ACCESS_?KEY|CREDENTIAL|DATABASE_URL|CONNECTION_STRING|MNEMONIC|SEED_PHRASE|_PAT$)/i;
-
-/** The text we pass to functions when we try them with sample values. See @taste/agent. */
-export const SAMPLE_TEXT = 'taste-sample';
 
 export type Exception = { package: string; rule: RuleName; target: RegExp; why: string };
 

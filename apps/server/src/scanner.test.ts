@@ -274,3 +274,47 @@ test('after a restart, interrupted scans are tried once more and Sprites are cle
   await start().start();
   assert.equal(store.report(crasher)?.status, 'failed', 'it is not tried a third time');
 });
+
+test('a broken Sprite is tried again later, but only while a scan is waiting', async () => {
+  const { sandbox, log } = fakeSandbox({
+    play: (c) => recording(c.name.startsWith('install') ? 'install-ms' : 'import-ms'),
+  });
+  const store = new Store(':memory:', 1);
+  store.setCleanCheckpoint('taste-test-1', 'clean-1');
+  store.setSprite('taste-test-1', 'broken', 'the API was busy');
+  const onChange = () => {};
+  const scanner = new Scanner({
+    sandbox,
+    store,
+    registry: { find: async () => info() },
+    llm: null,
+    onChange,
+  });
+  const worker = new Worker({
+    store,
+    sandbox,
+    scanner,
+    onChange,
+    keepDirty: false,
+    keepAwake: { hold() {}, release() {} },
+    log() {},
+  });
+  const later = Date.now() + 10 * 60_000;
+  await worker.repairBroken(later);
+  assert.deepEqual(log, [], 'nothing is waiting, so it may sleep');
+
+  const base = { version: '1.0.0', description: null, publishedAt: null, installScripts: [], demo: false };
+  const asked = store.requestScan({
+    ...base,
+    package: 'thing',
+    trigger: 'user',
+    userId: null,
+    fresh: false,
+    dailyLimit: null,
+  });
+  await worker.repairBroken();
+  assert.deepEqual(log, [], 'it broke only a moment ago');
+  await worker.repairBroken(later);
+  await worker.idle();
+  assert.equal(store.report(asked.kind === 'created' ? asked.scan.id : '')?.status, 'done');
+});

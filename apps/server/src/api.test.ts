@@ -426,6 +426,16 @@ test('the live view starts with the saved state, follows changes and closes at t
   await app.close();
 });
 
+test('a visitor cannot dodge the rate limit by claiming other addresses', async () => {
+  const { app } = await setup();
+  const ask = (i: number, real = '203.0.113.7') =>
+    app.inject({ url: '/api/lookup?package=x', headers: { 'x-forwarded-for': `10.0.0.${i}, ${real}` } });
+  const answers = [];
+  for (let i = 0; i < 31; i++) answers.push((await ask(i)).statusCode);
+  assert.deepEqual([answers.at(0), answers.at(29), answers.at(30)], [200, 200, 429]);
+  assert.equal((await ask(1, '203.0.113.8')).statusCode, 200, 'someone else is not affected');
+});
+
 test('errors never repeat internal details, and pages carry protective headers', async () => {
   const { app } = await setup();
   const missing = await app.inject({ url: '/api/nope' });
