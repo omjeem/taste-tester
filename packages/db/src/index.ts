@@ -206,6 +206,14 @@ export class Store {
 
   // --- Queue -------------------------------------------------------------
 
+  /** Scans that were still waiting when the rules changed will be judged by the rules of today. */
+  adoptWaiting(): void {
+    this.#run(
+      `UPDATE OR IGNORE scans SET rules_version = ? WHERE status IN ('queued', 'running') AND rules_version <> ?`,
+      [this.#rulesVersion, this.#rulesVersion],
+    );
+  }
+
   /** Takes the oldest waiting scan and a free test Sprite together, or nothing at all. */
   claimNext(now = Date.now()): { scan: ScanReport; sprite: SpriteRow } | null {
     return this.#transaction(() => {
@@ -306,7 +314,7 @@ export class Store {
       const other = this.#get(
         `SELECT id FROM scans WHERE package = ? AND version = ? AND rules_version = ? AND id <> ?
            AND status IN ('queued', 'running')`,
-        [text(row.package), text(row.version), number(row.rules_version), id],
+        [text(row.package), text(row.version), this.#rulesVersion, id],
       );
       if (other) return false;
       this.#run('DELETE FROM events WHERE scan_id = ?', [id]);

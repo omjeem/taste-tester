@@ -45,6 +45,7 @@ export class Worker {
         this.#log(`${sprite.name} is not used. ${why}`);
       }
     }
+    store.adoptWaiting();
     for (const { id, attempts } of store.interrupted()) {
       if (attempts >= MOST_ATTEMPTS || !store.requeue(id)) {
         store.failScan(id, 'The server stopped while this was being tested.');

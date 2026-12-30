@@ -213,6 +213,35 @@ test('a retry starts from nothing', () => {
   assert.equal(store.requeue(id), false, 'it is already waiting');
 });
 
+test('scans that waited while the rules changed belong to the new rules', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'taste-db-'));
+  try {
+    const path = join(dir, 'taste.db');
+    const before = new Store(path, 1);
+    before.setCleanCheckpoint('taste-test-1', 'v1', NOW);
+    const failed = before.requestScan(ask({ package: 'left-pad' }), NOW);
+    before.claimNext(NOW);
+    assert.ok(failed.kind === 'created');
+    before.failScan(failed.scan.id, 'x', NOW);
+    before.setSprite('taste-test-1', 'free', null, NOW);
+    before.requestScan(ask(), NOW);
+    before.close();
+
+    const after = new Store(path, 2);
+    after.adoptWaiting();
+    assert.equal(after.requestScan(ask(), NOW).kind, 'joined', 'the waiting scan is not started twice');
+    const claimed = after.claimNext(NOW);
+    after.finishScan(claimed?.scan.id ?? '', result('green'), NOW);
+    assert.equal(after.requestScan(ask(), NOW).kind, 'saved', 'its result counts for the new rules');
+
+    assert.equal(after.requestScan(ask({ package: 'left-pad' }), NOW).kind, 'created');
+    assert.equal(after.requeue(failed.scan.id), false, 'a new scan of the same version is already waiting');
+    after.close();
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test('keeps its data across a restart', () => {
   const dir = mkdtempSync(join(tmpdir(), 'taste-db-'));
   const path = join(dir, 'nested', 'taste.db');
