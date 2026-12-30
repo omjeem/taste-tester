@@ -1,11 +1,14 @@
 {
   "$schema": "https://turborepo.com/schema.json",
   "ui": "stream",
+  "globalDependencies": ["biome.json", "fixtures/**", "sandbox-assets/**"],
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
-    "typecheck": { "dependsOn": ["^typecheck"] },
-    "test": { "outputs": [] },
+    // No package has this script. It makes the tests of a package run again when a package that it uses changes.
+    "sources": { "dependsOn": ["^sources"] },
+    "typecheck": { "dependsOn": ["sources"] },
+    "test": { "dependsOn": ["sources"], "outputs": [] },
     "lint": { "outputs": [] },
-    "dev": { "cache": false, "persistent": true }
+    "dev": { "cache": false, "persistent": true, "passThroughEnv": ["*"] }
   }
 }
