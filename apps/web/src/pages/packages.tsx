@@ -17,7 +17,9 @@ export function PackagesPage() {
   const verdict = params.get('verdict') ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const [text, setText] = useState(query);
-  useEffect(() => setText(query), [query]);
+  useEffect(() => {
+    setText(query);
+  }, [query]);
 
   // The address holds the search, so a link or a reload shows the same list.
   const change = (next: Record<string, string>) => {

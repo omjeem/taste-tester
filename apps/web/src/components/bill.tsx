@@ -3,8 +3,8 @@ import {
   type Phase,
   type ScanReport,
   type Step,
-  type Verdict,
   VERDICT_TEXT,
+  type Verdict,
 } from '@taste/shared';
 import { useState } from 'react';
 import { Mark, TONE } from './verdict.tsx';

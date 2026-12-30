@@ -35,7 +35,9 @@ export function Layout() {
   const { pathname, search } = useLocation();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page starts at the top.
-  useEffect(() => window.scrollTo(0, 0), [pathname]);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   const signOut = async () => {
     const { next } = await post<{ next: string }>('/auth/logout');

@@ -7,6 +7,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router';
 import { Layout } from './components/layout.tsx';
 import { AccountProvider } from './lib/hooks.tsx';
 import { AdminPage } from './pages/admin.tsx';
+import { CrashedPage } from './pages/crashed.tsx';
 import { DashboardPage } from './pages/dashboard.tsx';
 import { HomePage } from './pages/home.tsx';
 import { NotFoundPage } from './pages/not-found.tsx';
@@ -17,6 +18,7 @@ import { ScanPage } from './pages/scan.tsx';
 const router = createBrowserRouter([
   {
     element: <Layout />,
+    errorElement: <CrashedPage />,
     children: [
       { path: '/', element: <HomePage /> },
       { path: '/packages', element: <PackagesPage /> },
