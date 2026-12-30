@@ -1,0 +1,1 @@
+{ "extends": "@taste/tsconfig/node.json", "include": ["src"] }
