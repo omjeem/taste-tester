@@ -14,12 +14,15 @@ export function checkCode(code: string): string | null {
       return 'it loaded a module that is not allowed.';
     }
   }
-  if (/\b(process|child_process|globalThis|eval)\b|\bFunction\s*\(/.test(code))
+  // Many packages have a function called process, config or env. Those are fine to call.
+  if (/(?<![.\w$])(process|child_process|globalThis|eval)\b(?!\s*:)|\bFunction\s*\(/.test(code))
     return 'it used process, eval or another program.';
   if (
-    /\.\.\/|~\/|\/(home|etc|root|usr|var|proc)\/|\.(ssh|aws|env|npmrc|netrc|config|kube)\b|id_rsa/.test(code)
+    /\.\.\/|~\/|\/(home|etc|root|usr|var|proc)\/|['"`/]\.(ssh|aws|env|npmrc|netrc|config|kube)\b|id_rsa/.test(
+      code,
+    )
   ) {
-    return 'it used a path outside the current folder.';
+    return 'it used a path outside the current folder, or a file such as .env.';
   }
   for (const [, host] of code.matchAll(/\b[a-z][a-z0-9+.-]*:\/\/([^\s/'"`:?#$)]*)/gi)) {
     if (!/^((.+\.)?example\.(com|org|net)|localhost|127\.0\.0\.1)$/i.test(host ?? '')) {

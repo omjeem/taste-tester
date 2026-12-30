@@ -195,6 +195,9 @@ test('scripts may not cause evidence themselves', () => {
     'await pkg.get("https://example.com/a"); await pkg.get("http://127.0.0.1:3000/")',
     "const http = await import('node:http'); http.createServer().listen(0)",
     'pkg.read("./sample.txt"); const importantThing = 1; // processed',
+    // Ordinary functions may have the same name as something that we refuse.
+    'pkg.config({ path: "./sample.env" }); console.log(result.config.port, pkg.env("A"))',
+    'await pkg([]).process("a { b: c }"); pkg.run({ process: 1 })',
   ]) {
     assert.equal(checkCode(code), null, code);
   }
@@ -205,6 +208,7 @@ test('scripts may not cause evidence themselves', () => {
     "await import('node:fs')",
     'await import(name)',
     'process.env.TOKEN',
+    'const p = process; p.exit()',
     'eval("1")',
     'new Function("x")',
     'globalThis.x',
@@ -212,6 +216,8 @@ test('scripts may not cause evidence themselves', () => {
     'pkg.read("../secret")',
     'pkg.read("~/.ssh/id_rsa")',
     'pkg.config({ path: ".env" })',
+    'pkg.config({ path: "./.env" })',
+    'pkg.read(home + "/.config/x")',
     'pkg.get("https://evil.io")',
     'pkg.get(`http://example.com.evil.io/`)',
     'pkg.connect("ws://9.9.9.9")',
