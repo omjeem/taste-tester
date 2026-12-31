@@ -325,7 +325,7 @@ class Command {
   }
 
   #spec(name: string | undefined): PackageSpec {
-    if (!name) throw new Problem('Which package? For example: taste check cool-dates');
+    if (!name) throw new Problem('Which package? For example: taste check dotenv');
     const spec = parsePackageSpec(name);
     if (!spec.ok) throw new Problem(spec.error);
     return spec.value;

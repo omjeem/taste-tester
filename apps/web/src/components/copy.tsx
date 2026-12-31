@@ -14,11 +14,11 @@ export function CopyLine({ command }: { command: string }) {
   };
   return (
     <div className="flex items-stretch overflow-hidden rounded-lg border border-rim-strong bg-plate">
-      <code className="flex-1 overflow-x-auto px-4 py-2.5 whitespace-nowrap">
+      <code className="flex min-w-0 flex-1 gap-2.5 px-4 py-2.5">
         <span aria-hidden="true" className="text-ink-soft select-none">
-          ${' '}
+          $
         </span>
-        {command}
+        <span className="min-w-0 wrap-anywhere">{command}</span>
       </code>
       <button
         type="button"
@@ -26,6 +26,7 @@ export function CopyLine({ command }: { command: string }) {
         className="min-h-11 border-l border-rim-strong px-4 font-semibold hover:bg-aubergine-tint"
       >
         <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+        <span className="sr-only"> {command}</span>
       </button>
     </div>
   );

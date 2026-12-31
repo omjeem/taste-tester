@@ -2,11 +2,12 @@
 
 A food taster for npm packages: it tries them on a throwaway computer before they touch yours.
 
-**Try it at [taste-main-caqfb.sprites.app](https://taste-main-caqfb.sprites.app)**. You need no account. Or use the
-command from your terminal:
+**Try it at [taste-main-caqfb.sprites.app](https://taste-main-caqfb.sprites.app)**. You need no account. Or use it
+from your terminal:
 
 ```sh
-taste add cool-dates      # instead of: npm install cool-dates
+npm install -g https://taste-main-caqfb.sprites.app/cli.tgz    # once
+taste add dotenv                                               # instead of: npm install dotenv
 ```
 
 Kings had someone try their food first, in case it was poisoned. Developers don't: we type `npm install`, and a

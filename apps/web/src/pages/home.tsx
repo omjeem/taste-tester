@@ -30,17 +30,15 @@ export function HomePage() {
             tried to reach and which programs it ran.
           </p>
           <ScanBox />
-          <div className="space-y-2">
-            <p className="font-semibold">Or from your terminal, instead of npm install:</p>
-            <CopyLine command="taste add cool-dates" />
-            <details>
-              <summary className="link inline-block min-h-8 font-semibold">
-                How to get the taste command
-              </summary>
-              <div className="mt-2 space-y-2">
-                <CopyLine command={`npm install -g ${window.location.origin}/cli.tgz`} />
-              </div>
-            </details>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <p className="font-semibold">Or from your terminal. Install the command once:</p>
+              <CopyLine command={`npm install -g ${window.location.origin}/cli.tgz`} />
+            </div>
+            <div className="space-y-2">
+              <p className="font-semibold">Then use it instead of npm install:</p>
+              <CopyLine command="taste add dotenv" />
+            </div>
           </div>
         </div>
         {demo && <DemoTicket scan={demo} />}

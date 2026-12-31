@@ -34,7 +34,7 @@ export function ScanBox({ initial = '', label = 'npm package' }: { initial?: str
             setText(event.target.value);
             clear();
           }}
-          placeholder="cool-dates or cool-dates@1.2.0"
+          placeholder="dotenv or dotenv@18.0.10"
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
