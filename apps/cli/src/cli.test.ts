@@ -338,7 +338,7 @@ test('--json prints one line for a program', async () => {
   );
 });
 
-test('shows the tags with what they are based on, and asks whether they fit', async () => {
+test('shows the tags and asks whether they fit', async () => {
   const line = (tag: string | null, target: string) =>
     ({
       id: 1,
@@ -373,15 +373,15 @@ test('shows the tags with what they are based on, and asks whether they fit', as
       7.8 million downloads a week, on npm since December 2012
 
       * Opens AWS logins
-          ~/.aws/config
       * Contacts a.io and 2 more servers
-          b.io
-          c.io
       * Asks for AWS_SECRET_ACCESS_KEY
 
       Does this fit what the package is for?
 
-      Explanation unavailable.`,
+      Tested: the install.
+
+      Full report, with everything that was recorded:
+      https://taste.test/packages/aws-sdk/1.2.0`,
   );
   assert.deepEqual([exit, asked], [1, ['Install aws-sdk@1.2.0?']]);
   assert.doesNotMatch(out, /only-noted|suspicious/i);
@@ -428,7 +428,7 @@ test('waits for an older version, and marks what is new', async () => {
   assert.ok(result.statuses.includes('Testing 1.1.0 as well, to see what is new'));
   assert.match(
     result.out,
-    /\* NEW Runs a script on install\n +node x\.js\n +\* Opens AWS logins\n\n +Q\?\n\n +"New" means that 1\.1\.0 did not/,
+    /\* NEW Runs a script on install\n +\* Opens AWS logins\n\n +Q\?\n\n +"New" means that 1\.1\.0 did not/,
   );
   assert.equal(result.out.match(/Runs a script on install/g)?.length, 1, 'not listed twice');
 
@@ -456,6 +456,51 @@ test('does not wait for a test machine that never comes', async () => {
   assert.equal(later.exit, 0, 'a problem with the machines passes');
   assert.ok(later.statuses.some((line) => line.startsWith('All test machines have a problem right now')));
   assert.ok(later.statuses.includes('Waiting for a free test machine'));
+});
+
+test('shows what somebody needs to decide, and where to read the rest', async () => {
+  const line = {
+    id: 1,
+    stepId: 1,
+    phase: 'usage',
+    type: 'file',
+    process: 'x',
+    blocked: false,
+    note: 'n',
+  } as const;
+  const saved = report('yellow', {
+    package: '@scope/x',
+    tags: ['Opens AWS logins'],
+    evidence: [{ ...line, target: '~/.aws/config', tag: 'Opens AWS logins' }],
+    summary: 'Q?',
+    explanation: 'A long explanation of what it did.',
+    notTested: [
+      `These functions were never called: ${'name, '.repeat(40)}last.`,
+      'Something else.',
+      'A third thing.',
+    ],
+  });
+  const { out } = await taste(['check', '@scope/x@1.2.0'], { saved });
+  assert.match(out, /\* Opens AWS logins\n\n +Q\?/);
+  assert.doesNotMatch(out, /\.aws\/config|long explanation/, 'these are in the report');
+  assert.match(
+    out,
+    /Tested: .*\n +Not tested: These functions were never called: .* …\n +and 2 more in the report\n/,
+  );
+  assert.match(
+    out,
+    /Full report, with everything that was recorded:\n +https:\/\/taste\.test\/packages\/@scope\/x\/1\.2\.0\n*$/,
+  );
+  assert.ok(
+    out.split('\n').every((text) => text.length <= 84),
+    'every line fits',
+  );
+
+  const failed = await taste(['check', 'cool-dates'], { polls: [report(null)] });
+  assert.match(
+    failed.out,
+    /There is no result\.\n\n +More about this test:\n +https:\/\/taste\.test\/scans\/scan1\n*$/,
+  );
 });
 
 test('text from a package cannot control the terminal', async () => {

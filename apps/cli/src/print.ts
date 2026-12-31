@@ -2,9 +2,7 @@ import {
   type Coverage,
   comparisonText,
   coverageText,
-  type Evidence,
   factsText,
-  linesOf,
   newFirst,
   type PackageFacts,
   resultText,
@@ -42,8 +40,9 @@ const LOOKS = { green: 'green', yellow: 'cyan', red: 'red', not_tested: 'grey' }
 /** Every result starts with its own sign, so it can be told apart without colour. */
 const SIGNS = { green: '(o)', yellow: '(i)', red: '[X]', not_tested: '( )', failed: '[-]' } as const;
 const MOST_TAGS = 10;
-const MOST_EXAMPLES = 2;
+const WIDTH = 76;
 
+/** What somebody needs to decide. The files, scripts and explanations behind it are easier to read on the report's page. */
 export function reportLines(
   report: ScanReport,
   facts: PackageFacts,
@@ -59,7 +58,8 @@ export function reportLines(
     '',
     `  ${c(look, `${sign} ${c('bold', resultText(report))}`)}   ${plain(report.package)}@${plain(report.version)}`,
   ];
-  const paragraph = (text: string) => lines.push(...wrap(plain(text), 76).map((line) => `      ${line}`), '');
+  const paragraph = (text: string) =>
+    lines.push(...wrap(plain(text), WIDTH).map((line) => `      ${line}`), '');
   if (report.demo) lines.push('      This is a demo package that we wrote.');
   const known = factsText(facts, now).map(({ text, rare }) => (rare ? c('yellow', text) : text));
   if (known.length > 0) lines.push(`      ${known.join(', ')}`);
@@ -71,36 +71,30 @@ export function reportLines(
 
   const news = report.comparison?.news ?? [];
   const tags = newFirst({ ...report, tags: tagsOf(report) });
-  for (const tag of tags.slice(0, MOST_TAGS))
-    lines.push(...tagLines(tag, linesOf(report, tag), news.includes(tag), c));
+  for (const tag of tags.slice(0, MOST_TAGS)) {
+    const mark = news.includes(tag) ? `${c('yellow', c('bold', 'NEW'))} ` : '';
+    lines.push(`      * ${mark}${c('bold', plain(tag))}`);
+  }
   if (tags.length > MOST_TAGS) lines.push(`      and ${tags.length - MOST_TAGS} more in the report`);
   if (tags.length > 0) lines.push('');
   if (asks) paragraph(report.summary ?? '');
   if (report.comparison) paragraph(comparisonText(report.comparison));
 
-  if (report.explanation) {
-    lines.push(...wrap(plain(report.explanation), 76).map((line) => `      ${line}`));
-    lines.push(c('dim', '      A language model wrote this. It did not decide the result.'), '');
-  } else if (tags.length > 0) {
-    lines.push(c('dim', '      Explanation unavailable.'), '');
-  }
   if (!failed) lines.push(`      Tested: ${tested(report, report.coverage)}`);
-  for (const gap of report.notTested)
-    lines.push(...wrap(`Not tested: ${plain(gap)}`, 76).map((line) => `      ${line}`));
-  lines.push(`      ${c('dim', link)}`, '');
+  const [gap, ...gaps] = report.notTested;
+  if (gap) lines.push(`      ${cut(`Not tested: ${plain(gap)}`)}`);
+  if (gaps.length > 0) lines.push(`      and ${gaps.length} more in the report`);
+  if (!failed || gap) lines.push('');
+  lines.push(`      ${failed ? 'More about this test' : 'Full report, with everything that was recorded'}:`);
+  // On a line of its own, so that it can be clicked or copied.
+  lines.push(`      ${c('cyan', link)}`, '');
   return lines;
 }
 
-/** A tag, and below it what it is based on, unless the tag already says it all. */
-function tagLines(tag: string, evidence: Evidence[], isNew: boolean, c: ReturnType<typeof paint>): string[] {
-  const seen = [...new Set(evidence.map(({ target }) => target))];
-  const examples = seen.filter((target) => !tag.includes(target));
-  const more = examples.length - MOST_EXAMPLES;
-  return [
-    `      * ${isNew ? `${c('yellow', c('bold', 'NEW'))} ` : ''}${c('bold', plain(tag))}`,
-    ...examples.slice(0, MOST_EXAMPLES).map((target) => `          ${plain(target).slice(0, 200)}`),
-    ...(more > 0 ? [c('dim', `          and ${more} more`)] : []),
-  ];
+/** One line. What does not fit is on the report's page. */
+function cut(text: string): string {
+  const [first = '', ...rest] = wrap(text, WIDTH - 2);
+  return rest.length > 0 ? `${first} …` : first;
 }
 
 function tested(report: ScanReport, coverage: Coverage | null): string {
