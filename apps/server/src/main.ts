@@ -7,12 +7,14 @@ import { buildApp } from './app.ts';
 import { Comparer } from './comparer.ts';
 import { createKeepAwake } from './keep-awake.ts';
 import { LiveUpdates } from './live.ts';
+import { borrow, type Loan } from './loans.ts';
 import { cached, createRegistry } from './registry.ts';
 import { Scanner } from './scanner.ts';
 import { Worker } from './worker.ts';
 
 try {
   const config = loadConfig();
+  const { testSprites, borrowFrom } = config.sprites;
   const llm = createLlm(config.llm);
   await llm.check().catch((error: LlmError) => {
     // A wrong model name has to be fixed. Anything else may pass, and scans also work without the model.
@@ -37,19 +39,47 @@ try {
   });
   const app = await buildApp({ config, store, registry, worker, live });
 
+  let loan: Loan | null = null;
+  const leaving = new AbortController();
   const stop = async () => {
     // A scan that is cut off here is tried again after the next start.
     worker.stop();
-    setTimeout(() => process.exit(0), 3000).unref();
+    leaving.abort();
+    setTimeout(() => process.exit(loan ? 1 : 0), loan ? 30_000 : 3000).unref();
     await app.close();
+    if (loan) {
+      const names = [...loan.checkpoints.keys()].join(', ');
+      await loan.giveBack().then(
+        () => console.log(`${names} went back to ${borrowFrom}.`),
+        () =>
+          console.error(
+            `${names} could not be given back. On ${borrowFrom}: npm run sandbox:return -- ${names}`,
+          ),
+      );
+    }
     process.exit(0);
   };
-  process.once('SIGTERM', stop);
-  process.once('SIGINT', stop);
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, stop);
+
+  // Until they are borrowed again, these Sprites belong to somebody else, whatever was saved here the last time.
+  if (borrowFrom)
+    for (const { name } of store.sprites()) store.setSprite(name, 'unprepared', 'It is not borrowed yet.');
 
   await app.listen({ port: config.port, host: '0.0.0.0' });
   console.log(`TasteTester is running at ${config.publicBaseUrl}`);
-  await worker.start(config.sprites.testSprites);
+  if (borrowFrom) {
+    console.log(
+      `Borrowing ${testSprites.join(', ')} from ${borrowFrom}. This waits until no test runs there.`,
+    );
+    loan = await borrow(borrowFrom, testSprites, leaving.signal).catch((error: Error) => {
+      console.error(`${error.message} New tests cannot start here, but saved results work.`);
+      return null;
+    });
+    for (const [name, checkpoint] of loan?.checkpoints ?? []) store.setCleanCheckpoint(name, checkpoint);
+  }
+  // Without the loan these Sprites belong to somebody else, so none is used.
+  await worker.start(borrowFrom && !loan ? [] : testSprites);
+  if (loan) console.log('New tests can start.');
 } catch (error) {
   const busyPort = (error as NodeJS.ErrnoException).code === 'EADDRINUSE';
   if (busyPort)

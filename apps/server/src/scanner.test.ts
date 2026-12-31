@@ -367,3 +367,33 @@ test('a broken Sprite is tried again later, but only while a scan is waiting', a
   await worker.idle();
   assert.equal(store.report(asked.kind === 'created' ? asked.scan.id : '')?.status, 'done');
 });
+
+test('a Sprite that was left out for a while is cleaned before it is used again, a lent one is left alone', async () => {
+  const { sandbox, log } = fakeSandbox({ play: () => recording('install-ms') });
+  const store = new Store(':memory:', 1);
+  for (const name of ['taste-test-1', 'taste-test-2']) store.setCleanCheckpoint(name, 'clean-1');
+  const onChange = () => {};
+  const scanner = new Scanner({
+    sandbox,
+    store,
+    registry: { find: async () => info() },
+    llm: null,
+    onChange,
+  });
+  const keepAwake = { hold() {}, release() {} };
+  const start = (sprites: string[]) =>
+    new Worker({ store, sandbox, scanner, onChange, keepDirty: false, keepAwake, log() {} }).start(sprites);
+  const states = () => store.sprites().map((sprite) => sprite.status);
+
+  await start(['taste-test-1']);
+  assert.deepEqual(states(), ['free', 'unprepared']);
+  assert.deepEqual(log, []);
+  await start(['taste-test-1', 'taste-test-2']);
+  assert.deepEqual(states(), ['free', 'free']);
+  assert.deepEqual(log, ['reset taste-test-2 clean-1', 'sleep']);
+
+  log.length = 0;
+  assert.equal(store.lend('taste-test-2'), 'clean-1');
+  await start(['taste-test-1', 'taste-test-2']);
+  assert.deepEqual([states(), log], [['free', 'unprepared'], []], 'also after a restart');
+});

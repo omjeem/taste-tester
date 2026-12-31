@@ -21,6 +21,9 @@ const DAY = 24 * 60 * 60 * 1000;
 /** Dependencies can change, so a result with nothing unusual is only reused for a week. */
 export const REUSE_FOR_MS = 7 * DAY;
 
+/** Why a Sprite that is ready is not used here for now. */
+const LENT = 'Lent to another computer.';
+
 export type SpriteStatus = 'unprepared' | 'free' | 'busy' | 'broken';
 export type SpriteRow = {
   name: string;
@@ -510,6 +513,30 @@ export class Store {
 
   sprites(): SpriteRow[] {
     return this.#all('SELECT * FROM sprites ORDER BY name').map(toSprite);
+  }
+
+  /**
+   * Lets another computer use a Sprite, because two servers must never use the same one. Null while it is in use here, so
+   * ask again a little later. Asking twice is fine.
+   */
+  lend(name: string, now = Date.now()): string | null {
+    this.#run(
+      `UPDATE sprites SET status = 'unprepared', last_error = ?, updated_at = ?
+       WHERE name = ? AND status = 'free' AND clean_checkpoint_id IS NOT NULL`,
+      [LENT, now, name],
+    );
+    return this.isLent(name) ? (this.sprite(name)?.cleanCheckpointId ?? null) : null;
+  }
+
+  /** Every scan starts with a reset, so nothing that happened elsewhere can stay on it. */
+  takeBack(name: string, now = Date.now()): boolean {
+    if (!this.isLent(name)) return false;
+    this.setSprite(name, 'free', null, now);
+    return true;
+  }
+
+  isLent(name: string): boolean {
+    return this.sprite(name)?.lastError === LENT;
   }
 
   /** Whether there is a test Sprite that will take a waiting scan sooner or later. */

@@ -27,6 +27,15 @@ test('fills in defaults and tidies values', () => {
   assert.deepEqual(config.sprites.testSprites, ['taste-test-1', 'taste-test-2']);
 });
 
+test('a second computer can borrow its test Sprites, the main one cannot', () => {
+  assert.equal(parseConfig(good).sprites.borrowFrom, null);
+  assert.equal(parseConfig({ ...good, BORROW_FROM: 'fly-main' }).sprites.borrowFrom, 'fly-main');
+  for (const odd of ['-oProxyCommand=x', 'a b', 'a;b', '$(x)'])
+    assert.match(problems({ ...good, BORROW_FROM: odd }).join(), /BORROW_FROM/, odd);
+  const main = { ...good, NODE_ENV: 'production', PUBLIC_BASE_URL: 'https://x.test', BORROW_FROM: 'other' };
+  assert.match(problems(main).join(), /BORROW_FROM is not for production/);
+});
+
 test('uses the connector without keeping any key when LLM_BASE_URL is set', () => {
   const config = parseConfig({ ...good, LLM_BASE_URL: 'http://sprite.internal/v1/gateway/gemini/abc/' });
   assert.deepEqual(config.llm, {

@@ -96,8 +96,11 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
   /** For whoever runs this server: is the database there, and can the test machines be used? */
   app.get('/api/health', async (_request, reply) => {
     const database = store.healthy();
-    const testMachines: Partial<Record<SpriteStatus, number>> = {};
-    for (const { status } of store.sprites()) testMachines[status] = (testMachines[status] ?? 0) + 1;
+    const testMachines: Partial<Record<SpriteStatus | 'lent', number>> = {};
+    for (const { name, status } of store.sprites()) {
+      const state = store.isLent(name) ? 'lent' : status;
+      testMachines[state] = (testMachines[state] ?? 0) + 1;
+    }
     const body = { ok: database, database, testMachines, unfinishedTests: store.runningOrQueued() };
     return reply.code(database ? 200 : 503).send(body);
   });

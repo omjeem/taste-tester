@@ -15,7 +15,13 @@ export type Config = {
   publicBaseUrl: string;
   databasePath: string;
   llm: LlmConfig;
-  sprites: { apiBaseUrl: string; token: string; testSprites: string[] };
+  sprites: {
+    apiBaseUrl: string;
+    token: string;
+    testSprites: string[];
+    /** Another server that normally uses these Sprites, as a name for ssh. */
+    borrowFrom: string | null;
+  };
   /** New scans in 24 hours, for one visitor and for all visitors together. */
   dailyScans: { perVisitor: number; forEveryone: number };
   /** Debug only: skip the reset after a scan. The reset before a scan always happens. */
@@ -54,6 +60,10 @@ const schema = z.object({
     error: 'is missing. Create one in the Fly.io dashboard under Sprites > Tokens.',
   }),
   TEST_SPRITES: z.string({ error: `is missing. Example: ${TEST_SPRITE_PREFIX}1` }),
+  BORROW_FROM: z
+    .string()
+    .regex(/^\w[\w.@-]*$/, 'must be a name that "ssh" knows')
+    .optional(),
   DAILY_SCAN_LIMIT: z.coerce.number().int().min(1).max(1000).default(10),
   DAILY_SCAN_LIMIT_TOTAL: z.coerce.number().int().min(1).max(10_000).default(100),
   KEEP_DIRTY: z.enum(['0', '1', 'true', 'false']).default('0'),
@@ -96,6 +106,12 @@ export function parseConfig(env: Env): Config {
     problems.push('PUBLIC_BASE_URL is missing. It is required in production.');
   }
 
+  if (production && filled.BORROW_FROM) {
+    problems.push(
+      'BORROW_FROM is not for production. It is for a second computer that borrows a test Sprite.',
+    );
+  }
+
   if (!parsed.success || problems.length > 0) throw new ConfigError(problems);
 
   const value = parsed.data;
@@ -105,7 +121,12 @@ export function parseConfig(env: Env): Config {
     publicBaseUrl: value.PUBLIC_BASE_URL ?? `http://localhost:${value.PORT}`,
     databasePath: value.DATABASE_PATH,
     llm: chooseLlm(value),
-    sprites: { apiBaseUrl: value.SPRITES_API_BASE_URL, token: value.SPRITES_TOKEN.trim(), testSprites },
+    sprites: {
+      apiBaseUrl: value.SPRITES_API_BASE_URL,
+      token: value.SPRITES_TOKEN.trim(),
+      testSprites,
+      borrowFrom: value.BORROW_FROM ?? null,
+    },
     dailyScans: { perVisitor: value.DAILY_SCAN_LIMIT, forEveryone: value.DAILY_SCAN_LIMIT_TOTAL },
     keepDirty: value.KEEP_DIRTY === '1' || value.KEEP_DIRTY === 'true',
   };

@@ -42,10 +42,15 @@ export class Worker {
     for (const sprite of store.sprites()) {
       if (sprites && !sprites.includes(sprite.name)) {
         store.setSprite(sprite.name, 'unprepared', 'It is not listed in TEST_SPRITES.');
+      } else if (store.isLent(sprite.name)) {
+        this.#log(`${sprite.name} is lent. To get it back: npm run sandbox:return -- ${sprite.name}`);
       } else if (sprite.cleanCheckpointId && !sandbox.isCurrent(sprite.cleanCheckpointId)) {
         const why = `It was set up by older scripts. Run: npm run sandbox:prepare -- ${sprite.name}`;
         store.setSprite(sprite.name, 'unprepared', why);
         this.#log(`${sprite.name} is not used. ${why}`);
+      } else if (sprite.cleanCheckpointId && sprite.status === 'unprepared') {
+        // It was left out of the settings for a while, so it is cleaned below before anything runs on it.
+        store.setSprite(sprite.name, 'broken', 'It was not used for a while.');
       }
     }
     store.adoptWaiting();

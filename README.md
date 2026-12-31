@@ -182,6 +182,19 @@ npm install -g http://localhost:3000/cli.tgz
 TASTE_SERVER=http://localhost:3000 taste check left-pad
 ```
 
+### With a server that is already running
+
+Two servers must never use the same test Sprite at the same time: each test starts by resetting it. So a second computer
+borrows one. In its `.env`:
+
+```sh
+TEST_SPRITES=taste-test-2
+BORROW_FROM=my-server      # as in: ssh my-server
+```
+
+`npm start` then waits until no test runs on that Sprite, and `my-server` goes on with the others. Ctrl+C gives it back. If
+the computer goes down before that, run `npm run sandbox:return -- taste-test-2` on `my-server`.
+
 All data is in one SQLite file. `npm run backup` saves a checked copy of it to `data/backups`, also while the app is
 running. `npm run backup -- my-server` fetches a copy from another machine through `ssh my-server`.
 

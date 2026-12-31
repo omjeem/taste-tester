@@ -13,6 +13,7 @@
     "lint": "biome lint .",
     "test": "node --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\"",
     "prepare-sandbox": "node --disable-warning=ExperimentalWarning src/prepare-sandbox.ts",
+    "lend-sprite": "node --disable-warning=ExperimentalWarning src/lend.ts",
     "e2e": "node --disable-warning=ExperimentalWarning src/e2e.ts",
     "backup": "node --disable-warning=ExperimentalWarning src/backup.ts"
   },
