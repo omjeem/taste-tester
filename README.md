@@ -161,7 +161,8 @@ knows which of the two is in use.
 - **No way to the Sprite's own controls.** Programs on a Sprite can normally manage it, and through that become root. For
   the package, that address and socket are blocked. If the app cannot confirm this before a run, it does not run anything.
 - **Recorded from outside.** `strace` runs as root and writes to a folder that the package cannot read or change. System
-  features that would bypass the recording are switched off.
+  features that would bypass the recording are switched off. How npm itself unpacks files is left out, because no rule
+  uses it and a large package would fill a million lines with it. Install scripts are always recorded in full.
 - **Nothing real to steal.** Keys, tokens and variables on the test machine are fakes. Each one contains a random marker,
   so a copy is found in a command, a hostname or a file, even when it was encoded.
 - **Always cleaned.** The machine is reset before and after every test. One that cannot be proven clean is not used again.

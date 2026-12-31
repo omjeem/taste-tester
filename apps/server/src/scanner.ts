@@ -8,8 +8,8 @@ import type { Coverage, Phase, ScanReport, ToolName } from '@taste/shared';
 import { readActivity } from '@taste/trace';
 import { DEMO_FILES, DEMO_FOLDER, type PackageInfo, type Registry } from './registry.ts';
 
-/** Limits in seconds. */
-export const LIMITS = { scan: 300, install: 120, import: 25, cli: 20, script: 30 };
+/** Limits in seconds. Just loading a package with hundreds of others in it can take 25, and every script loads it again. */
+export const LIMITS = { scan: 300, install: 120, import: 50, cli: 20, script: 50 };
 /** Enough to see what happened, without filling the page. */
 const MOST_EVIDENCE = 100;
 

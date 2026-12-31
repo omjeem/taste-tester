@@ -45,7 +45,7 @@ ln -sfn "$(realpath "$npm_cli")" /opt/taste/npm-cli.js
 install -o root -g root -m 700 taste-run /usr/local/sbin/taste-run
 install -o root -g root -m 700 find-bait.sh /usr/local/sbin/taste-find-bait
 install -o root -g root -m 644 env-hook.cjs package-tools.mjs run-import.mjs run-usage.mjs self-check.sh /opt/taste/
-install -o root -g root -m 600 collect.mjs /var/lib/taste/collect.mjs
+install -o root -g root -m 600 collect.mjs shorten.mjs /var/lib/taste/
 
 # The file that loads a package, and later the test scripts, must be out of the package's reach. An install
 # script could swap them, or plant a link so that a write by root lands somewhere else. This folder belongs to

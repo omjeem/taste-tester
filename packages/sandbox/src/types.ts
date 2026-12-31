@@ -40,7 +40,7 @@ export type Recording = {
   stderr: string;
   durationMs: number;
   startedAt: number;
-  /** The strace log. Null when it grew too large to use. */
+  /** The strace log, for an install without how npm itself unpacks files. Null when it grew too large to use. */
   trace: string | null;
   /** The hook's log of environment variable names, one JSON object per line. */
   envLog: string;

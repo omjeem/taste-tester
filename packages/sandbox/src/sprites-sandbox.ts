@@ -1,4 +1,4 @@
-import { gunzipSync } from 'node:zlib';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { loadAssets } from './assets.ts';
 import { SandboxError } from './errors.ts';
 import { SpritesApi, SpritesApiError } from './sprites-api.ts';
@@ -206,7 +206,10 @@ class SpritesSandbox implements Sandbox {
       stderr: result.stderr,
       durationMs,
       startedAt,
-      trace: unpack(saved.trace),
+      trace:
+        saved.trace === null
+          ? null
+          : brotliDecompressSync(Buffer.from(saved.trace, 'base64')).toString('utf8'),
       envLog: unpack(saved.env) ?? '',
       output: saved.output,
       baitMarker: saved.marker,

@@ -9,6 +9,7 @@ const FILES = [
   'bait.mjs',
   'find-bait.sh',
   'collect.mjs',
+  'shorten.mjs',
   'self-check.sh',
   'env-hook.cjs',
   'runner/package-tools.mjs',

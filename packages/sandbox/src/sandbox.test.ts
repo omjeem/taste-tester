@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync } from 'node:zlib';
 import { loadAssets } from './assets.ts';
 import { createSandbox, SandboxError, type SandboxErrorCode } from './index.ts';
 
@@ -170,7 +170,7 @@ test('a network policy that did not take effect is an error', async () => {
 test('passes a command on as a list, and reads back how it ended', async () => {
   const collected = (ended: string | null) => ({
     ended,
-    trace: gzipSync('the trace').toString('base64'),
+    trace: brotliCompressSync('the trace').toString('base64'),
     env: null,
     output: '{}',
     baitCopies: [],
