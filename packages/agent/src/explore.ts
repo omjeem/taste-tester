@@ -9,6 +9,8 @@ import type { Explored, ImportOutcome, Subject, UsageTools } from './types.ts';
 
 /** Loading the package is the first of these. */
 export const MAX_STEPS = 5;
+export const LOAD_REASON = 'Load the package first, to see what it offers.';
+export const SAMPLE_REASON = 'Call every function that was not tried yet with simple sample values.';
 /** Below this there is no time for another step and for saving the result. */
 const ENOUGH_SECONDS = 60;
 
@@ -34,7 +36,7 @@ type Decision = z.infer<typeof decision>;
  */
 export async function explore(input: ExploreInput): Promise<Explored> {
   const { subject, tools } = input;
-  const loaded = await tools.runImport('Load the package first, to see what it offers.');
+  const loaded = await tools.runImport(LOAD_REASON);
   const called = new Set<string>();
   const history: PastStep[] = [{ tool: 'run_import', reason: '', outcome: loaded }];
   let tested = loaded.ok;
@@ -75,8 +77,8 @@ export async function explore(input: ExploreInput): Promise<Explored> {
   const sampled = new Set<string>();
   const untried = loaded.functions.filter((name) => !called.has(name));
   if (loaded.ok && untried.length > 0 && input.secondsLeft() > ENOUGH_SECONDS / 2) {
-    const reason = 'Call every function that was not tried yet with simple sample values.';
-    for (const name of (await tools.runUsageScript(reason, sampleScript(untried))).called) sampled.add(name);
+    const { called: names } = await tools.runUsageScript(SAMPLE_REASON, sampleScript(untried));
+    for (const name of names) sampled.add(name);
   }
   return { tested, coverage: loaded.ok ? coverageOf(loaded.functions, called, sampled) : null, guided };
 }

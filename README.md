@@ -47,6 +47,15 @@ Only these count as an attack:
   belong together, AWS logins and any other server do not.
 - It opened something private while it was only being installed.
 
+### What is new in a version
+
+A trusted package that was taken over often shows itself by doing something that it never did before. So when a version has
+tags, an older one is tested as well, in exactly the same way and behind all tests that visitors asked for. What only the
+newer version did is marked as "New". An install script alone is nothing special, but a new one is a reason to ask.
+
+The older version is the closest one that was already out for a week when the newer one appeared. Whoever takes over a
+package often publishes several versions within hours.
+
 Next to the tags you see how often the package is downloaded and since when it exists. A copy with a familiar name is
 usually new and hardly used. What counts as private or normal, and the words for it, are in one file:
 [`packages/rules/src/settings.ts`](packages/rules/src/settings.ts).
@@ -56,6 +65,8 @@ usually new and hardly used. What counts as private or normal, and the words for
 - "Nothing unusual seen" means exactly that. It is not a promise that a package has no problems.
 - Whether a tag is a problem. An attack can also hide behind something that looks fitting, for example by sending what it
   took to a server of the same cloud.
+- What is new because of a dependency. Both versions are tested today, so both get the same version of what they depend on.
+- What only happens in a web browser. The package is used in Node.js.
 - Whether the downloads are real. A robot can push that number up, so it only helps when it is low.
 - A package can notice that it is being watched, or wait for a certain day, and behave well until then.
 - Only the functions that were called were tested. Each report lists the ones that were not.
@@ -126,11 +137,11 @@ knows which of the two is in use.
 There are no accounts. Anyone can read every result and test any package. Each new test costs a little and keeps a test
 machine busy, so there are limits. Saved results never count.
 
-| Who                 | Limit                                                                                        |
-| ------------------- | -------------------------------------------------------------------------------------------- |
-| One visitor         | 10 new tests in 24 hours. A cookie with a random number counts them                          |
-| One network address | 30 new tests in 24 hours, so deleting the cookie does not help. 3 unfinished tests at a time |
-| Everyone together   | 100 new tests in 24 hours, and 20 waiting in the queue                                       |
+| Who                 | Limit                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| One visitor         | 10 new tests in 24 hours. A cookie with a random number counts them                               |
+| One network address | 30 new tests in 24 hours, so deleting the cookie does not help. 3 unfinished tests at a time      |
+| Everyone together   | 100 new tests in 24 hours, and 20 waiting in the queue. Older versions for comparing do not count |
 
 An address that sends more than 300 requests in a minute is told to slow down. One that goes on up to 900 is blocked for
 an hour, and for a day if it happens again. See [`apps/server/src/guard.ts`](apps/server/src/guard.ts).

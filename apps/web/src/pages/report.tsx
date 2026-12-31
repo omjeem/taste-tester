@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useParams } from 'react-router';
 import { CopyLine } from '../components/copy.tsx';
 import { ReportView } from '../components/report-view.tsx';
@@ -17,6 +18,12 @@ export function ReportPage() {
   const query = new URLSearchParams({ package: name, version });
   const { data, error, loading, reload } = useApi<ScanReport>(wanted ? `/api/report?${query}` : null);
   useTitle(wanted ? `${name}@${version}` : 'Not found');
+  const comparing = data?.comparison?.state === 'running';
+  useEffect(() => {
+    if (!comparing) return;
+    const timer = window.setInterval(reload, 4000);
+    return () => window.clearInterval(timer);
+  }, [comparing, reload]);
 
   if (!wanted) return <NotFoundPage />;
   if (loading) return <Loading rows={5} label="Loading the report" />;

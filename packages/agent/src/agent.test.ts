@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Llm, LlmError, type Question } from '@taste/llm';
+import type { Step } from '@taste/shared';
 import { checkCode, withoutFences, wrapCode } from './check-code.ts';
 import { explain, isHonest, judges } from './explain.ts';
-import { type Explored, explore, MAX_STEPS, type Subject, type UsageTools } from './index.ts';
+import { SAMPLE_REASON } from './explore.ts';
+import { type Explored, explore, MAX_STEPS, replay, type Subject, type UsageTools } from './index.ts';
 import { asData } from './prompt.ts';
+import { sampleScript } from './samples.ts';
 
 const subject: Subject = {
   name: 'thing',
@@ -293,4 +296,38 @@ test('the second try is told what was wrong with the first', async () => {
     asked.map(({ text }) => text.includes('Your last answer was not used')),
     [false, true],
   );
+});
+
+test('an older version is used with the scripts of the newer one, without a model', async () => {
+  const step = (tool: Step['tool'], reason: string, script: string | null = null): Step => ({
+    id: 1,
+    phase: tool === 'install' ? 'install' : 'usage',
+    tool,
+    reason,
+    script,
+    exitCode: 0,
+    timedOut: false,
+    durationMs: 1,
+  });
+  const steps = [
+    step('install', 'Install it.'),
+    step('run_import', 'Load it.'),
+    step('run_usage_script', 'Try a.', 'pkg.a(1); pkg.onlyInTheNewOne(2)'),
+    step('run_cli', 'Try the command.'),
+    step('finish', 'Done.'),
+    step('run_usage_script', SAMPLE_REASON, sampleScript(['b'])),
+  ];
+  const old = tools(['a', 'b', 'gone']);
+  const same = await replay({ steps, tools: old.usage, secondsLeft: () => 250 });
+  assert.deepEqual(old.log, ['import', 'script: Try a.', 'cli: Try the command.', 'samples']);
+  assert.deepEqual(same.coverage, { total: 3, tested: ['a'], sampled: ['b'], untested: ['gone'] });
+  assert.equal(same.tested, true);
+
+  const broken = tools([], { loads: false, cli: false });
+  const nothing = await replay({ steps, tools: broken.usage, secondsLeft: () => 250 });
+  assert.deepEqual([nothing.tested, nothing.coverage], [false, null]);
+  assert.deepEqual(broken.log, ['import', 'cli: Try the command.'], 'scripts need a package that loads');
+  const late = tools(['a']);
+  await replay({ steps, tools: late.usage, secondsLeft: () => 10 });
+  assert.deepEqual(late.log, ['import'], 'it stops while there is time to save the result');
 });

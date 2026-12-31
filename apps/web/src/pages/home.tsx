@@ -59,8 +59,8 @@ export function HomePage() {
             The network is cut. A language model reads the README and calls the package's functions.
           </Course>
           <Course number={4} title="Write the label">
-            Fixed rules turn what was recorded into tags, like the allergens on a menu. The language model
-            never decides the result.
+            Fixed rules turn what was recorded into tags, like the allergens on a menu, and mark what is new
+            since an older version. The language model never decides the result.
           </Course>
         </ol>
       </section>
@@ -217,7 +217,7 @@ function Example({ preset }: { preset: Preset }) {
       </div>
       <div className="flex-1 space-y-2.5">
         <p className="text-ink-soft">{preset.about}</p>
-        <Tags tags={preset.latest?.tags ?? []} most={3} />
+        {preset.latest && <Tags scan={preset.latest} most={3} />}
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         {preset.latest && (

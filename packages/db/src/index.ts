@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
 import type {
+  Comparison,
   Coverage,
   Evidence,
   PackageFacts,
@@ -74,7 +75,10 @@ export type FinishedScan = {
   explanation: string | null;
   coverage: Coverage | null;
   notTested: string[];
+  /** An older version to compare with. Only used when there is a tag, because otherwise nothing can be new. */
+  compareWith: string | null;
 };
+export type RaisedVerdicts = Pick<ScanSummary, 'verdict' | 'installVerdict' | 'usageVerdict' | 'summary'>;
 export type NewStep = Omit<Step, 'id'>;
 export type NewEvidence = Omit<Evidence, 'id' | 'phase'>;
 export type PackageFilter = { query?: string; verdict?: Verdict; page: number; pageSize: number };
@@ -85,6 +89,8 @@ type Row = Record<string, SQLOutputValue>;
 
 /** Finished results from before there were tags are not shown any more. */
 const SHOWN = `(status <> 'done' OR tags IS NOT NULL)`;
+/** Lists do not mention a version that we only tested to compare it, unless a visitor asked for it too. */
+const LISTED = `(compare_for IS NULL OR EXISTS (SELECT 1 FROM visitor_scans WHERE scan_id = scans.id))`;
 
 export class Store {
   readonly #db: DatabaseSync;
@@ -127,6 +133,8 @@ export class Store {
       );
       if (active) {
         const scan = toSummary(active);
+        // Somebody wants to know about a version that we only meant to compare. Then it becomes an ordinary test.
+        this.#run(`UPDATE scans SET compare_for = NULL WHERE id = ? AND status = 'queued'`, [scan.id]);
         this.#link(request.by, scan.id, false, now);
         return { kind: 'joined', scan };
       }
@@ -134,23 +142,7 @@ export class Store {
       const limit = request.by && this.#limit(request.by, now);
       if (limit) return limit;
 
-      const id = newScanId();
-      this.#run(
-        `INSERT INTO scans (id, package, version, rules_version, status, demo, description, published_at,
-           install_scripts, created_at)
-         VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
-        [
-          id,
-          request.package,
-          request.version,
-          this.#rulesVersion,
-          request.demo ? 1 : 0,
-          request.description,
-          request.publishedAt,
-          JSON.stringify(request.installScripts),
-          now,
-        ],
-      );
+      const id = this.#insert(request, null, now);
       this.#link(request.by, id, true, now);
       return { kind: 'created', scan: this.#summary(id) };
     });
@@ -160,7 +152,7 @@ export class Store {
   findReusable(name: string, version: string, now = Date.now()): ScanSummary | null {
     const row = this.#get(
       `SELECT * FROM scans
-       WHERE package = ? AND version = ? AND rules_version = ? AND status = 'done'
+       WHERE package = ? AND version = ? AND rules_version = ? AND status = 'done' AND compare_for IS NULL
          AND (verdict IN ('yellow', 'red') OR finished_at > ?)
        ORDER BY finished_at DESC LIMIT 1`,
       [name, version, this.#rulesVersion, now - REUSE_FOR_MS],
@@ -172,6 +164,12 @@ export class Store {
 
   /** Scans that were still waiting when the rules changed will be judged by the rules of today. */
   adoptWaiting(): void {
+    // Two versions can only be compared when the same rules looked at both of them.
+    this.#run(
+      `UPDATE scans SET comparison = json_set(comparison, '$.state', 'failed')
+       WHERE comparison ->> '$.state' = 'running' AND rules_version <> ?`,
+      [this.#rulesVersion],
+    );
     this.#run(
       `UPDATE OR IGNORE scans SET rules_version = ? WHERE status IN ('queued', 'running') AND rules_version <> ?`,
       [this.#rulesVersion, this.#rulesVersion],
@@ -183,7 +181,8 @@ export class Store {
     return this.#transaction(() => {
       const sprite = this.#get(`SELECT * FROM sprites WHERE status = 'free' ORDER BY updated_at LIMIT 1`);
       const scan = this.#get(
-        `SELECT id FROM scans WHERE status = 'queued' ORDER BY created_at, rowid LIMIT 1`,
+        // Visitors come first. Older versions that we only compare can wait.
+        `SELECT id FROM scans WHERE status = 'queued' ORDER BY compare_for IS NOT NULL, created_at, rowid LIMIT 1`,
       );
       if (!sprite || !scan) return null;
       const id = text(scan.id);
@@ -241,9 +240,12 @@ export class Store {
   }
 
   finishScan(id: string, result: FinishedScan, now = Date.now()): void {
+    const { compareWith: version, tags } = result;
+    const compares: Comparison | null =
+      version && tags.length > 0 ? { version, state: 'running', news: [], lines: [], only: null } : null;
     this.#run(
       `UPDATE scans SET status = 'done', stage = 'finished', install_verdict = ?, usage_verdict = ?, verdict = ?, tags = ?,
-         summary = ?, explanation = ?, coverage = ?, not_tested = ?, error = NULL, finished_at = ?
+         summary = ?, explanation = ?, coverage = ?, not_tested = ?, comparison = ?, error = NULL, finished_at = ?
        WHERE id = ? AND status = 'running'`,
       [
         result.installVerdict,
@@ -254,6 +256,7 @@ export class Store {
         result.explanation,
         result.coverage ? JSON.stringify(result.coverage) : null,
         JSON.stringify(result.notTested),
+        compares ? JSON.stringify(compares) : null,
         now,
         id,
       ],
@@ -304,6 +307,65 @@ export class Store {
     }));
   }
 
+  // --- Comparing with an older version --------------------------------------
+
+  /** Scans that wait to hear what this version did. Without a version: all that wait for anything. */
+  waitingToCompare(older?: { package: string; version: string }): string[] {
+    const only = older ? `AND package = ? AND comparison ->> '$.version' = ?` : '';
+    return this.#all(
+      `SELECT id FROM scans WHERE comparison ->> '$.state' = 'running' AND rules_version = ? ${only}`,
+      older ? [this.#rulesVersion, older.package, older.version] : [this.#rulesVersion],
+    ).map((row) => text(row.id));
+  }
+
+  /** The newest finished scan of a version by the rules of today, also one that no list shows. */
+  resultOf(name: string, version: string): ScanReport | null {
+    const row = this.#get(
+      `SELECT id FROM scans WHERE package = ? AND version = ? AND rules_version = ? AND status = 'done' AND ${SHOWN}
+       ORDER BY finished_at DESC LIMIT 1`,
+      [name, version, this.#rulesVersion],
+    );
+    return row ? this.report(text(row.id)) : null;
+  }
+
+  /** The scan of the older version that was started for this one. */
+  comparisonScan(id: string): { id: string; status: ScanStatus } | null {
+    const row = this.#get(
+      'SELECT id, status FROM scans WHERE compare_for = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+      [id],
+    );
+    return row ? { id: text(row.id), status: text(row.status) as ScanStatus } : null;
+  }
+
+  /** Queues a scan of an older version. False when that version is being tested already, so wait for that one. */
+  requestComparison(older: PackageDetails, id: string, now = Date.now()): boolean {
+    return this.#transaction(() => {
+      const active = this.#get(
+        `SELECT 1 FROM scans WHERE package = ? AND version = ? AND rules_version = ? AND status IN ('queued', 'running')`,
+        [older.package, older.version, this.#rulesVersion],
+      );
+      if (active) return false;
+      this.#insert(older, id, now);
+      return true;
+    });
+  }
+
+  /** Saves what is new. That can raise the result, because a new install script is a reason to ask. */
+  saveComparison(id: string, comparison: Comparison, raised: RaisedVerdicts): void {
+    this.#run(
+      `UPDATE scans SET comparison = ?, verdict = ?, install_verdict = ?, usage_verdict = ?, summary = ?
+       WHERE id = ? AND status = 'done'`,
+      [
+        JSON.stringify(comparison),
+        raised.verdict,
+        raised.installVerdict,
+        raised.usageVerdict,
+        raised.summary,
+        id,
+      ],
+    );
+  }
+
   // --- Reading results ----------------------------------------------------
 
   /** Everything a public report shows. It never includes who asked for the scan. */
@@ -313,13 +375,18 @@ export class Store {
     const ahead =
       row.status === 'queued'
         ? number(
-            this.#get(`SELECT count(*) AS n FROM scans WHERE status = 'queued' AND created_at < ?`, [
-              number(row.created_at),
-            ])?.n,
+            this.#get(
+              `SELECT count(*) AS n FROM scans WHERE status = 'queued' AND compare_for IS NULL AND created_at < ?`,
+              [number(row.created_at)],
+            )?.n,
           )
         : null;
+    const newer = row.compare_for
+      ? this.#get('SELECT id, version FROM scans WHERE id = ?', [text(row.compare_for)])
+      : null;
     return {
       ...toSummary(row),
+      comparedFor: newer ? { id: text(newer.id), version: text(newer.version) } : null,
       stage: text(row.stage) as Stage,
       queuePosition: ahead,
       explanation: maybeText(row.explanation),
@@ -335,11 +402,11 @@ export class Store {
     };
   }
 
-  /** The newest finished scan of one version. */
+  /** The newest finished scan of one version, and one that a visitor asked for when there is a choice. */
   latest(name: string, version: string): ScanSummary | null {
     const row = this.#get(
       `SELECT * FROM scans WHERE package = ? AND version = ? AND status = 'done' AND ${SHOWN}
-       ORDER BY finished_at DESC LIMIT 1`,
+       ORDER BY compare_for IS NOT NULL, finished_at DESC LIMIT 1`,
       [name, version],
     );
     return row ? toSummary(row) : null;
@@ -348,7 +415,8 @@ export class Store {
   /** The newest finished scan of any version. */
   latestOf(name: string): ScanSummary | null {
     const row = this.#get(
-      `SELECT * FROM scans WHERE package = ? AND status = 'done' AND ${SHOWN} ORDER BY finished_at DESC LIMIT 1`,
+      `SELECT * FROM scans WHERE package = ? AND status = 'done' AND ${SHOWN} AND ${LISTED}
+       ORDER BY finished_at DESC LIMIT 1`,
       [name],
     );
     return row ? toSummary(row) : null;
@@ -368,7 +436,7 @@ export class Store {
     }
     const from = `FROM (
         SELECT *, row_number() OVER (PARTITION BY package, version ORDER BY finished_at DESC) AS newest
-        FROM scans WHERE status = 'done' AND ${SHOWN}
+        FROM scans WHERE status = 'done' AND ${SHOWN} AND ${LISTED}
       ) WHERE ${where.join(' AND ')}`;
     const rows = this.#all(`SELECT * ${from} ORDER BY finished_at DESC LIMIT ? OFFSET ?`, [
       ...values,
@@ -462,6 +530,28 @@ export class Store {
 
   // --- Internals ----------------------------------------------------------
 
+  #insert(details: PackageDetails, compareFor: string | null, now: number): string {
+    const id = newScanId();
+    this.#run(
+      `INSERT INTO scans (id, package, version, rules_version, status, demo, description, published_at,
+         install_scripts, compare_for, created_at)
+       VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        details.package,
+        details.version,
+        this.#rulesVersion,
+        details.demo ? 1 : 0,
+        details.description,
+        details.publishedAt,
+        JSON.stringify(details.installScripts),
+        compareFor,
+        now,
+      ],
+    );
+    return id;
+  }
+
   #summary(id: string): ScanSummary {
     const row = this.#get('SELECT * FROM scans WHERE id = ?', [id]);
     if (!row) throw new Error(`Scan ${id} does not exist.`);
@@ -488,7 +578,9 @@ export class Store {
       )?.n,
     );
     if (unfinished >= limits.atOnce) return { kind: 'limit', which: 'at_once', retryAt: null };
-    const waiting = number(this.#get(`SELECT count(*) AS n FROM scans WHERE status = 'queued'`)?.n);
+    const waiting = number(
+      this.#get(`SELECT count(*) AS n FROM scans WHERE status = 'queued' AND compare_for IS NULL`)?.n,
+    );
     return waiting >= limits.waiting ? { kind: 'limit', which: 'waiting', retryAt: null } : null;
   }
 
@@ -559,6 +651,7 @@ function toSummary(row: Row): ScanSummary {
     installVerdict: maybeText(row.install_verdict) as Verdict | null,
     usageVerdict: maybeText(row.usage_verdict) as Verdict | null,
     tags: row.tags ? (JSON.parse(text(row.tags)) as string[]) : [],
+    comparison: row.comparison ? (JSON.parse(text(row.comparison)) as Comparison) : null,
     summary: maybeText(row.summary),
     demo: row.demo === 1,
     createdAt: number(row.created_at),

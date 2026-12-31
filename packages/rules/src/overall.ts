@@ -1,8 +1,19 @@
-import { type Coverage, coverageText, type Verdict, worseVerdict } from '@taste/shared';
+import {
+  type Coverage,
+  coverageText,
+  type Evidence,
+  type Phase,
+  type ScanReport,
+  type Verdict,
+  worseVerdict,
+} from '@taste/shared';
+import type { News } from './compare.ts';
 import { byImportance, type PhaseResult } from './evaluate.ts';
 
 export type OverallInput = { install: PhaseResult; usage: PhaseResult; coverage: Coverage | null };
 export type OverallResult = { verdict: Verdict; tags: string[]; summary: string };
+
+const QUESTION = 'Does this fit what the package is for? If not, do not install it.';
 
 /** The result is the worse of the two phases, with the tags of both and one sentence for the reader. */
 export function overallResult({ install, usage, coverage }: OverallInput): OverallResult {
@@ -15,6 +26,25 @@ export function overallResult({ install, usage, coverage }: OverallInput): Overa
   };
 }
 
+type Result = Pick<ScanReport, 'verdict' | 'installVerdict' | 'usageVerdict' | 'summary'>;
+
+/**
+ * Many ordinary packages run an install script, so that alone is no reason to ask. A script that an older version did not
+ * have is one: that is how packages were taken over before.
+ */
+export function withNews(result: Result, { lines }: News, evidence: Evidence[]): Result {
+  const isNew = (phase: Phase) => evidence.some((line) => line.phase === phase && lines.includes(line.id));
+  const raised = (verdict: Verdict | null, news: boolean) =>
+    news && verdict === 'green' ? 'yellow' : verdict;
+  const verdict = raised(result.verdict, lines.length > 0);
+  return {
+    verdict,
+    installVerdict: raised(result.installVerdict, isNew('install')),
+    usageVerdict: raised(result.usageVerdict, isNew('usage')),
+    summary: verdict === result.verdict ? result.summary : QUESTION,
+  };
+}
+
 function summarise(
   verdict: Verdict,
   install: PhaseResult,
@@ -22,7 +52,7 @@ function summarise(
   coverage: Coverage | null,
 ): string {
   if (verdict === 'red') return [install.alarm, usage.alarm].filter(Boolean).join(' ');
-  if (verdict === 'yellow') return 'Does this fit what the package is for? If not, do not install it.';
+  if (verdict === 'yellow') return QUESTION;
   if (verdict === 'green') {
     // Without coverage it could not be loaded, so all we did was run the command that it adds.
     if (!coverage)

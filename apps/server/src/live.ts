@@ -24,7 +24,8 @@ export class LiveUpdates {
   }
 }
 
-const isOver = (report: ScanReport) => report.status === 'done' || report.status === 'failed';
+const isOver = ({ status, comparison }: ScanReport) =>
+  status === 'failed' || (status === 'done' && comparison?.state !== 'running');
 
 /**
  * Sends the whole saved state first and again after every change, so a page that reloads misses nothing.

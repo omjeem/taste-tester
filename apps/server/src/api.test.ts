@@ -37,6 +37,7 @@ async function setup(options: { env?: Record<string, string>; log?: string[] } =
         readme: null,
         publishedAt: null,
         firstPublishedAt: name === 'a' ? 1000 : null,
+        olderVersion: null,
         installScripts: [],
         commands: [],
         demo: false,
@@ -103,6 +104,7 @@ const saved = (store: Store, name: string, verdict: Verdict, over: Partial<ScanR
     explanation: null,
     coverage: null,
     notTested: [],
+    compareWith: null,
   });
   store.setSprite('taste-test-1', 'free');
   return id;
@@ -291,6 +293,35 @@ test('the live view starts with the saved state, follows changes and closes at t
 
   const again = await (await fetch(url, { headers })).text();
   assert.match(again, /"status":"failed"[\s\S]*event: end/, 'a finished scan answers and closes at once');
+  await app.close();
+});
+
+test('the live view stays open while an older version is compared', async () => {
+  const { app, store, live, visitor } = await setup();
+  await visitor().start('x');
+  const id = store.claimNext()?.scan.id ?? '';
+  const done = { installVerdict: 'green', usageVerdict: 'green', verdict: 'green', summary: 's' } as const;
+  const rest = { explanation: null, coverage: null, notTested: [], compareWith: '0.9.0' };
+  store.finishScan(id, { ...done, ...rest, tags: ['Runs a script on install'] });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const address = app.server.address();
+  const port = typeof address === 'object' ? address?.port : 0;
+  const headers = { 'fly-client-ip': '203.0.113.9' };
+  const response = await fetch(`http://127.0.0.1:${port}/api/scans/${id}/live`, { headers });
+  const news = { version: '0.9.0', state: 'done', news: ['x'], lines: [], only: null } as const;
+  setTimeout(() => {
+    store.saveComparison(id, { ...news, news: ['x'], lines: [] }, { ...done, verdict: 'yellow' });
+    live.publish(id);
+  }, 200);
+  const text = await response.text(); // Only returns once the server has closed the stream.
+  const states = [...text.matchAll(/^data: (\{"id".*)$/gm)].map((m) => {
+    const report = JSON.parse(m[1] ?? '') as ScanReport;
+    return [report.status, report.comparison?.state, report.verdict];
+  });
+  assert.deepEqual(states, [
+    ['done', 'running', 'green'],
+    ['done', 'done', 'yellow'],
+  ]);
   await app.close();
 });
 

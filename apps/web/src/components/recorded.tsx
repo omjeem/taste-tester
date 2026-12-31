@@ -1,6 +1,6 @@
 import { type Evidence, type Phase, type ScanReport, type Step, tagsOf } from '@taste/shared';
 import { useState } from 'react';
-import { tagId } from './tags.tsx';
+import { NewMark, tagId } from './tags.tsx';
 
 const FEW_TARGETS = 3;
 
@@ -28,6 +28,7 @@ function Course({ phase, title, report }: { phase: Phase; title: string; report:
   const evidence = report.evidence.filter((line) => line.phase === phase);
   const tags = [...new Set(evidence.flatMap(({ tag }) => tag ?? []))];
   const noted = evidence.filter(({ tag }) => tag === null);
+  const fresh = new Set(report.comparison?.lines);
   return (
     <div className="mt-7">
       <h3 className="border-b border-dashed border-rim-strong pb-2.5 text-lg">{title}</h3>
@@ -40,7 +41,7 @@ function Course({ phase, title, report }: { phase: Phase; title: string; report:
             className="-mx-3 scroll-mt-6 rounded-lg px-3 py-4 target:bg-aubergine-tint/60"
           >
             <h4 className="text-lg font-bold wrap-anywhere">{tag}</h4>
-            <Lines lines={evidence.filter((line) => line.tag === tag)} steps={report.steps} />
+            <Lines lines={evidence.filter((line) => line.tag === tag)} steps={report.steps} fresh={fresh} />
           </li>
         ))}
       </ul>
@@ -49,7 +50,7 @@ function Course({ phase, title, report }: { phase: Phase; title: string; report:
           <summary className="link inline-block min-h-8 font-semibold">
             Also seen, but nothing special ({noted.length})
           </summary>
-          <Lines lines={noted} steps={report.steps} />
+          <Lines lines={noted} steps={report.steps} fresh={fresh} />
         </details>
       )}
     </div>
@@ -65,8 +66,11 @@ function nothing(report: ScanReport, phase: Phase): string {
   return report.status === 'running' ? 'Nothing unusual so far.' : 'Nothing unusual was seen here.';
 }
 
+/** "fresh" are the lines that an older version did not have. */
+type LinesProps = { lines: Evidence[]; steps: Step[]; fresh: Set<number> };
+
 /** Lines that say the same thing about different files or servers are shown as one. */
-function Lines({ lines, steps }: { lines: Evidence[]; steps: Step[] }) {
+function Lines({ lines, steps, fresh }: LinesProps) {
   const groups = new Map<string, Evidence[]>();
   for (const line of lines) {
     const key = [line.note, line.process, line.stepId].join('\n');
@@ -75,13 +79,13 @@ function Lines({ lines, steps }: { lines: Evidence[]; steps: Step[] }) {
   return (
     <ul className="space-y-3">
       {[...groups.values()].map((same) => (
-        <Line key={same[0]?.id} lines={same} steps={steps} />
+        <Line key={same[0]?.id} lines={same} steps={steps} fresh={fresh} />
       ))}
     </ul>
   );
 }
 
-function Line({ lines, steps }: { lines: Evidence[]; steps: Step[] }) {
+function Line({ lines, steps, fresh }: LinesProps) {
   const [all, setAll] = useState(false);
   const [first] = lines;
   if (!first) return null;
@@ -93,7 +97,10 @@ function Line({ lines, steps }: { lines: Evidence[]; steps: Step[] }) {
       <p>{first.note}</p>
       <ul className="mt-1 space-y-0.5 font-mono text-base font-semibold wrap-anywhere">
         {shown.map((line) => (
-          <li key={line.id}>{line.target}</li>
+          <li key={line.id}>
+            {fresh.has(line.id) && <NewMark />}
+            {line.target}
+          </li>
         ))}
       </ul>
       {lines.length > FEW_TARGETS && (

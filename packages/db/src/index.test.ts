@@ -44,6 +44,7 @@ const result = (verdict: Verdict): FinishedScan => ({
   explanation: null,
   coverage: null,
   notTested: [],
+  compareWith: null,
 });
 
 const FIRST = { page: 1, pageSize: 10 };
@@ -367,4 +368,96 @@ test('tags come back in the same order', () => {
   store.finishScan(id, { ...result('yellow'), tags: ['Opens SSH keys', 'Contacts a.io'] }, NOW);
   assert.deepEqual(store.latest('ms', '2.1.3')?.tags, ['Opens SSH keys', 'Contacts a.io']);
   assert.deepEqual(store.report(id)?.tags, ['Opens SSH keys', 'Contacts a.io']);
+});
+
+const older = (version: string) => {
+  const { fresh: _fresh, by: _by, ...details } = ask({ version });
+  return details;
+};
+
+test('an older version is only tested when no visitor waits, and no list mentions it', () => {
+  const store = setup();
+  const id = finished(store, 'yellow');
+  assert.equal(store.requestComparison(older('2.0.0'), id, NOW), true);
+  assert.equal(store.requestComparison(older('2.0.0'), id, NOW), false, 'it is waiting already');
+  const mine = store.requestScan(ask({ package: 'mine' }), NOW + 5);
+  assert.ok(mine.kind === 'created');
+  assert.equal(store.report(mine.scan.id)?.queuePosition, 0, 'the older version does not count');
+
+  const first = store.claimNext(NOW + 6);
+  assert.equal(first?.scan.package, 'mine', 'although it came later');
+  store.finishScan(first?.scan.id ?? '', result('green'), NOW + 7);
+  store.setSprite('taste-test-1', 'free');
+  const second = store.claimNext(NOW + 8);
+  assert.deepEqual([second?.scan.version, second?.scan.comparedFor], ['2.0.0', { id, version: '2.1.3' }]);
+  assert.deepEqual(store.comparisonScan(id), { id: second?.scan.id, status: 'running' });
+  store.finishScan(second?.scan.id ?? '', result('green'), NOW + 9);
+
+  assert.deepEqual(
+    store.packages(FIRST).items.map((s) => `${s.package}@${s.version}`),
+    ['mine@2.1.3', 'ms@2.1.3'],
+  );
+  assert.equal(store.latestOf('ms')?.version, '2.1.3');
+  assert.equal(store.latest('ms', '2.0.0')?.id, second?.scan.id, 'but its report can be opened');
+  assert.equal(store.resultOf('ms', '2.0.0')?.id, second?.scan.id);
+  assert.equal(
+    store.requestScan(ask({ version: '2.0.0' }), NOW + 10).kind,
+    'created',
+    'a visitor gets a test of their own, with an explanation',
+  );
+});
+
+test('a visitor who asks for a version that waits to be compared gets an ordinary test', () => {
+  const store = setup();
+  const id = finished(store, 'yellow');
+  store.requestComparison(older('2.0.0'), id, NOW);
+  const asked = store.requestScan(ask({ version: '2.0.0', by: by('v1', null) }), NOW + 1);
+  assert.equal(asked.kind, 'joined');
+  const claimed = store.claimNext(NOW + 2);
+  assert.deepEqual([claimed?.scan.version, claimed?.scan.comparedFor], ['2.0.0', null]);
+  assert.equal(store.comparisonScan(id), null);
+});
+
+test('waits for a comparison, saves it, and gives up when the rules changed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'taste-db-'));
+  try {
+    const path = join(dir, 'taste.db');
+    const store = new Store(path, 1);
+    store.setCleanCheckpoint('taste-test-1', 'v1', NOW);
+    const scan = (name: string, over: Partial<FinishedScan>) => {
+      const asked = store.requestScan(ask({ package: name }), NOW);
+      const id = store.claimNext(NOW)?.scan.id ?? '';
+      assert.equal(asked.kind, 'created');
+      store.finishScan(id, { ...result('green'), compareWith: '2.0.0', ...over }, NOW);
+      store.setSprite('taste-test-1', 'free');
+      return id;
+    };
+    const [a, b, none] = [scan('a', {}), scan('b', {}), scan('c', { tags: [] })];
+    assert.equal(store.report(none)?.comparison, null, 'without tags nothing can be new');
+    assert.deepEqual(store.waitingToCompare().sort(), [a, b].sort());
+    assert.deepEqual(store.waitingToCompare({ package: 'a', version: '2.0.0' }), [a]);
+    assert.deepEqual(store.waitingToCompare({ package: 'a', version: '1.0.0' }), []);
+
+    const done = { version: '2.0.0', state: 'done', news: ['x'], lines: [1], only: null } as const;
+    const raised = {
+      verdict: 'yellow',
+      installVerdict: 'yellow',
+      usageVerdict: 'green',
+      summary: 'y',
+    } as const;
+    store.saveComparison(a, { ...done, news: ['x'], lines: [1] }, raised);
+    const saved = store.latest('a', '2.1.3');
+    assert.deepEqual([saved?.comparison, saved?.verdict, saved?.summary], [done, 'yellow', 'y']);
+    store.close();
+
+    const after = new Store(path, 2);
+    after.adoptWaiting();
+    assert.deepEqual(
+      [a, b].map((id) => after.report(id)?.comparison?.state),
+      ['done', 'failed'],
+    );
+    after.close();
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });

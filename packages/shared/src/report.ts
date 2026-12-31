@@ -65,6 +65,21 @@ export const coverage = z.object({
 });
 export type Coverage = z.infer<typeof coverage>;
 
+/** What a version does that an older one did not do. A trusted package that was taken over often shows itself here. */
+export const comparison = z.object({
+  /** The older version. */
+  version: z.string(),
+  /** running: the older version is still being tested. failed: it could not be tested, so nothing is known. */
+  state: z.enum(['running', 'done', 'failed']),
+  /** Tags for what is new. */
+  news: z.array(z.string()),
+  /** The lines of evidence that are new. */
+  lines: z.array(z.number().int()),
+  /** Set when only this part could be compared, because the other one could not be tested in the older version. */
+  only: phase.nullable(),
+});
+export type Comparison = z.infer<typeof comparison>;
+
 export const scanSummary = z.object({
   id: z.string(),
   package: z.string(),
@@ -75,6 +90,8 @@ export const scanSummary = z.object({
   usageVerdict: verdict.nullable(),
   /** What the package does, in a few words each. The most important ones come first. */
   tags: z.array(z.string()),
+  /** Null when there was nothing to compare, for example because there are no tags. */
+  comparison: comparison.nullable(),
   /** One sentence, written by the rules. */
   summary: z.string().nullable(),
   /** A package we wrote to show a detection. */
@@ -99,6 +116,8 @@ export const scanReport = scanSummary.extend({
   steps: z.array(step),
   evidence: z.array(evidence),
   notTested: z.array(z.string()),
+  /** Set when this version was only tested to compare it with a newer one. */
+  comparedFor: z.object({ id: z.string(), version: z.string() }).nullable(),
 });
 export type ScanReport = z.infer<typeof scanReport>;
 
@@ -123,6 +142,37 @@ export function resultText(scan: Pick<ScanSummary, 'status' | 'verdict'>, words 
 /** A test that is not finished has no result yet, but what it saw so far already has tags. */
 export function tagsOf({ tags, evidence }: Pick<ScanReport, 'tags' | 'evidence'>): string[] {
   return tags.length > 0 ? tags : [...new Set(evidence.flatMap(({ tag }) => tag ?? []))];
+}
+
+/** All tags for showing: what is new comes first, and nothing is there twice. */
+export function newFirst({ tags, comparison }: Pick<ScanSummary, 'tags' | 'comparison'>): string[] {
+  const news = comparison?.news ?? [];
+  return [...news, ...tags.filter((tag) => !news.includes(tag))];
+}
+
+/** The lines behind a tag. "Contacts c.com" can be the new part of "Contacts a.com and 2 more servers". */
+export function linesOf({ evidence, comparison }: ScanReport, tag: string): Evidence[] {
+  const lines = evidence.filter((line) => line.tag === tag);
+  if (lines.length > 0) return lines;
+  const [verb] = tag.split(' ');
+  const when: Phase = tag.endsWith(' on install') ? 'install' : 'usage';
+  return evidence.filter(
+    (line) =>
+      comparison?.lines.includes(line.id) && line.phase === when && line.tag?.startsWith(`${verb} `) === true,
+  );
+}
+
+/** What the comparison with an older version says, in one or two sentences. */
+export function comparisonText({ version, state, news, only }: Comparison): string {
+  if (state === 'running') return `Testing ${version} as well, to see what is new in this version.`;
+  if (state === 'failed') return `${version} could not be tested, so it is not known what is new.`;
+  const result =
+    news.length > 0
+      ? `"New" means that ${version} did not do this. Look in the release notes for the reason.`
+      : `Nothing new since ${version}.`;
+  if (!only) return result;
+  const other = only === 'install' ? 'using' : 'installing';
+  return `${result} Only ${only === 'install' ? 'installing' : 'using'} it could be compared, because ${other} ${version} could not be tested.`;
 }
 
 /** What was tried, in one sentence. It never makes a sampled function sound tested. */

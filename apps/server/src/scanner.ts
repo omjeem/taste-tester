@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { explain, explore, type Outcome, type UsageTools } from '@taste/agent';
+import { explain, explore, type Outcome, replay, type UsageTools } from '@taste/agent';
 import type { SpriteRow, Store } from '@taste/db';
 import type { Llm } from '@taste/llm';
 import { evaluatePhase, overallResult, type PhaseResult, type StepInput } from '@taste/rules';
@@ -93,14 +93,15 @@ export class Scanner {
 
     await sandbox.setNetworkPolicy(run.sprite, 'none');
     this.#stage(run, 'using');
-    const { llm, log = console.error } = this.#parts;
-    const explored = await explore({
-      subject: run.info,
-      tools: this.#tools(run),
-      llm,
-      secondsLeft: () => secondsUntil(run.deadline),
-      log,
-    });
+    const { log = console.error } = this.#parts;
+    const { comparedFor } = scan;
+    // An older version is used with the scripts of the newer one, and nobody reads an explanation of it.
+    const llm = comparedFor ? null : this.#parts.llm;
+    const tools = this.#tools(run);
+    const secondsLeft = () => secondsUntil(run.deadline);
+    const explored = comparedFor
+      ? await replay({ steps: store.report(comparedFor.id)?.steps ?? [], tools, secondsLeft })
+      : await explore({ subject: run.info, tools, llm, secondsLeft, log });
     run.tested.usage = explored.tested;
     this.#describeGaps(run, explored.coverage, explored.tested);
 
@@ -126,6 +127,7 @@ export class Scanner {
       explanation,
       coverage: explored.coverage,
       notTested: run.notTested,
+      compareWith: comparedFor ? null : run.info.olderVersion,
     });
     this.#parts.onChange(scan.id);
   }

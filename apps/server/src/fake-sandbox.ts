@@ -11,6 +11,7 @@ export function fakeSandbox(options: {
 }): { sandbox: Sandbox; log: string[] } {
   const log: string[] = [];
   let resets = 0;
+  let installed = '1.0.0';
   const sandbox: Sandbox = {
     prepare: async () => 'clean',
     isCurrent: (checkpoint) => !checkpoint.startsWith('old'),
@@ -21,9 +22,10 @@ export function fakeSandbox(options: {
     setNetworkPolicy: async (_sprite, policy) => void log.push(`network ${policy}`),
     run: async (_sprite, command) => {
       log.push(`run ${command.name}`);
+      installed = /^[^/].*@(\d[\w.-]*)$/.exec(command.argv.at(-1) ?? '')?.[1] ?? installed;
       return options.play(command);
     },
-    readFile: async () => Buffer.from(JSON.stringify({ version: options.version ?? '1.0.0' })),
+    readFile: async () => Buffer.from(JSON.stringify({ version: options.version ?? installed })),
     writeFile: async (_sprite, path) => void log.push(`write ${path}`),
     killAll: async () => void log.push('kill'),
     sleep: async () => void log.push('sleep'),

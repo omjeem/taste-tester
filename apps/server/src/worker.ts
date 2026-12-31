@@ -1,6 +1,7 @@
 import type { SpriteRow, Store } from '@taste/db';
 import { type Sandbox, SandboxError } from '@taste/sandbox';
 import type { ScanReport } from '@taste/shared';
+import type { Comparer } from './comparer.ts';
 import { RegistryError } from './registry.ts';
 import { type Scanner, ScanProblem } from './scanner.ts';
 
@@ -8,6 +9,8 @@ export type WorkerParts = {
   store: Store;
   sandbox: Sandbox;
   scanner: Scanner;
+  /** Without it no version is compared with an older one. */
+  comparer?: Comparer;
   onChange: (scanId: string) => void;
   /** Debug only: leave the Sprite as it is after a scan. */
   keepDirty: boolean;
@@ -54,6 +57,7 @@ export class Worker {
     const dirty = store.sprites().filter((sprite) => sprite.status === 'busy' || sprite.status === 'broken');
     await Promise.all(dirty.map((sprite) => this.#clean(sprite)));
     this.wake();
+    void this.#parts.comparer?.resume().then(() => this.wake());
     this.#timer = setInterval(() => void this.repairBroken(), REPAIR_AFTER_MS);
     this.#timer.unref();
   }
@@ -104,7 +108,7 @@ export class Worker {
       onChange(scan.id);
     }
     // The result is saved by now. Whatever happened, the Sprite is cleaned before anything else runs on it.
-    await this.#clean(sprite);
+    await Promise.all([this.#clean(sprite), this.#parts.comparer?.after(scan.id)]);
   }
 
   async #clean(sprite: SpriteRow): Promise<void> {

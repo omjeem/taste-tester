@@ -52,6 +52,8 @@ export type World = {
 
 const POLL_MS = 2000;
 const LONGEST_WAIT_MS = 30 * 60 * 1000;
+/** What is new helps to decide, but the result itself is known by then. */
+const LONGEST_COMPARISON_MS = 4 * 60 * 1000;
 
 const STAGE_TEXT: Record<Stage, string> = {
   waiting: 'Waiting for a free test machine',
@@ -180,8 +182,7 @@ class Command {
     );
     const exact = `${lookup.package}@${lookup.version}`;
     if (lookup.saved && !fresh) {
-      const report = await this.#api<ScanReport>(`/api/scans/${lookup.saved.id}`);
-      return this.#found(this.#sameVersion(report, exact), true);
+      return this.#found(this.#sameVersion(await this.#wait(lookup.saved.id), exact), true);
     }
     const asked = await this.#api<{ kind: string; scan: ScanSummary }>('/api/scans', {
       package: exact,
@@ -205,13 +206,19 @@ class Command {
     const { world } = this;
     const stopAt = world.now() + LONGEST_WAIT_MS;
     let failures = 0;
+    let comparingSince: number | null = null;
     while (world.now() < stopAt) {
       try {
         const report = await this.#api<ScanReport>(`/api/scans/${encodeURIComponent(id)}`);
         failures = 0;
-        if (report.status === 'done' || report.status === 'failed') {
-          world.status(null);
-          return report;
+        const older = report.comparison?.state === 'running' ? report.comparison.version : null;
+        if (report.status === 'failed' || (report.status === 'done' && !older)) return report;
+        if (report.status === 'done') {
+          comparingSince ??= world.now();
+          if (world.now() - comparingSince >= LONGEST_COMPARISON_MS) return report;
+          world.status(`Testing ${plain(older ?? '')} as well, to see what is new`);
+          await world.sleep(POLL_MS);
+          continue;
         }
         const ahead = report.queuePosition ? `, ${report.queuePosition} ahead` : '';
         world.status(`${STAGE_TEXT[report.stage] ?? 'Working'}${ahead}`);

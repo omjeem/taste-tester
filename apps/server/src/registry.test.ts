@@ -101,3 +101,25 @@ test('reads the downloads of a week, and refuses an odd answer', async () => {
   for (const odd of [{}, { downloads: 'many' }, { downloads: -1 }, { downloads: 1.5 }])
     await assert.rejects(registry(odd).downloads('thing'), RegistryError);
 });
+
+test('compares with a version that was already out for a week', async () => {
+  const day = (n: number) => new Date(Date.UTC(2021, 9, 22) + n * 86_400_000).toISOString();
+  const out: Record<string, string> = {
+    '0.7.27': day(-300),
+    '0.7.28': day(-195),
+    '0.7.29': day(0),
+    '0.8.0': day(0),
+    '1.0.0': day(0),
+    '1.1.0-beta.1': day(20),
+    '1.0.1': day(1),
+    '1.0.2': day(30),
+  };
+  const versions = Object.fromEntries(Object.keys(out).map((version) => [version, { version }]));
+  const { find } = registry({ versions, 'dist-tags': { latest: '1.0.2' }, time: out });
+  const before = async (version: string) => (await find('thing', version)).olderVersion;
+  assert.equal(await before('0.7.29'), '0.7.28');
+  assert.equal(await before('1.0.0'), '0.7.28', 'the ones from the same day could all be from a thief');
+  assert.equal(await before('1.0.2'), '1.0.1', 'test versions are left out');
+  assert.equal(await before('0.7.27'), null, 'the first version has nothing to compare with');
+  assert.equal((await registry().find('thing', '1.0.0')).olderVersion, null, 'the date is not known');
+});

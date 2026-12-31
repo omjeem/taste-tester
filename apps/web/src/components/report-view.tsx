@@ -1,13 +1,14 @@
 import {
   type Coverage,
   coverageText,
+  plainDescription,
   type ScanReport,
   type Step,
   type ToolName,
-  tagsOf,
 } from '@taste/shared';
 import type { ReactNode } from 'react';
 import { date, dateTime, seconds } from '../lib/time.ts';
+import { ComparedFor, ComparisonLine } from './comparison.tsx';
 import { Facts } from './facts.tsx';
 import { Recorded } from './recorded.tsx';
 import { DemoLabel } from './scan-list.tsx';
@@ -25,6 +26,7 @@ export function ReportView({
   progress?: ReactNode;
 }) {
   const failed = report.status === 'failed';
+  const description = plainDescription(report.description);
   return (
     <article className="space-y-10">
       <header className="space-y-5">
@@ -38,12 +40,12 @@ export function ReportView({
               <DemoLabel />
             </p>
           )}
-          {report.description && <p className="mt-2 max-w-prose text-ink-soft">{report.description}</p>}
+          {description && <p className="mt-2 max-w-prose text-ink-soft">{description}</p>}
           {!report.demo && <Facts name={report.package} />}
         </div>
         <ResultStamp scan={report} />
         {/* Next to tags that are only good to know, the sentence is a question about them. */}
-        {report.verdict === 'yellow' && <TagLinks tags={report.tags} />}
+        {report.verdict === 'yellow' && <TagLinks report={report} />}
         {report.status === 'done' && <p className="max-w-prose text-xl leading-snug">{report.summary}</p>}
         {failed && (
           <div className="max-w-prose space-y-2">
@@ -51,7 +53,9 @@ export function ReportView({
             <p className="text-ink-soft">There is no result. That is neither a good sign nor a bad one.</p>
           </div>
         )}
-        {report.verdict !== 'yellow' && <TagLinks tags={tagsOf(report)} />}
+        {report.verdict !== 'yellow' && <TagLinks report={report} />}
+        <ComparisonLine report={report} />
+        <ComparedFor report={report} />
         {progress}
         {(report.finishedAt || actions) && (
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-base text-ink-soft">
@@ -81,7 +85,7 @@ export function ReportView({
 }
 
 function Explanation({ report }: { report: ScanReport }) {
-  if (report.tags.length === 0) return null;
+  if (report.tags.length === 0 || report.comparedFor) return null;
   return (
     <section aria-labelledby="explanation" className="max-w-prose">
       <h2 id="explanation" className="text-2xl">

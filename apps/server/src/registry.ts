@@ -10,6 +10,8 @@ export type PackageInfo = {
   publishedAt: number | null;
   /** When the first version of the package appeared. */
   firstPublishedAt: number | null;
+  /** The version to compare this one with, or null when there is none that is old enough. */
+  olderVersion: string | null;
   /** Commands that npm runs during an install, as the package declares them. */
   installScripts: string[];
   /** Commands that the package adds. */
@@ -38,6 +40,7 @@ export interface Registry {
 const REGISTRY = 'https://registry.npmjs.org';
 const DOWNLOADS = 'https://api.npmjs.org/downloads/point/last-week';
 const LARGEST_ANSWER = 60 * 1024 * 1024;
+const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 type Manifest = {
   name?: string;
@@ -81,6 +84,7 @@ export function createRegistry(fetcher: typeof fetch = fetch): Registry {
         readme: text(manifest.readme) ?? text(document.readme),
         publishedAt: time(document.time?.[version]),
         firstPublishedAt: time(document.time?.created),
+        olderVersion: olderThan(version, document),
       };
     },
     async downloads(name) {
@@ -148,6 +152,21 @@ function choose(
   return semver.maxSatisfying(Object.keys(versions), wanted);
 }
 
+/**
+ * The closest version below that was already out for a week when this one appeared. Whoever takes over a package often
+ * publishes several versions within hours, so the one right before may already be theirs.
+ */
+function olderThan(version: string, { versions = {}, time: times = {} }: Packument): string | null {
+  const published = time(times[version]);
+  if (published === null || !semver.valid(version)) return null;
+  const settled = Object.keys(versions).filter((other) => {
+    const at = time(times[other]);
+    return at !== null && at <= published - WEEK && semver.valid(other) && semver.lt(other, version);
+  });
+  // "*" matches no test versions such as 2.0.0-beta.1.
+  return semver.maxSatisfying(settled, '*');
+}
+
 function describe(manifest: Manifest, name: string): PackageInfo {
   const scripts = manifest.scripts ?? {};
   const installScripts = ['preinstall', 'install', 'postinstall']
@@ -164,6 +183,7 @@ function describe(manifest: Manifest, name: string): PackageInfo {
     readme: null,
     publishedAt: null,
     firstPublishedAt: null,
+    olderVersion: null,
     installScripts,
     commands,
     demo: false,

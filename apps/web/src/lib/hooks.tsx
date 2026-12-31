@@ -36,7 +36,9 @@ export function useTitle(title: string) {
   }, [title]);
 }
 
-const isOver = (report: ScanReport | null) => report?.status === 'done' || report?.status === 'failed';
+/** A finished test can still wait for an older version to compare it with. */
+const isOver = (report: ScanReport | null) =>
+  report?.status === 'failed' || (report?.status === 'done' && report.comparison?.state !== 'running');
 
 /**
  * Loads a scan and follows it while it runs. The server sends the whole state each time, so nothing is lost

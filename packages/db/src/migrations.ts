@@ -129,4 +129,11 @@ export const migrations: string[] = [
     checked_at INTEGER NOT NULL DEFAULT 0
   ) STRICT;
   `,
+  `
+  -- What is new compared with an older version, as JSON.
+  ALTER TABLE scans ADD COLUMN comparison TEXT;
+  -- For a scan that we started ourselves, only to compare an older version with this newer one.
+  ALTER TABLE scans ADD COLUMN compare_for TEXT;
+  CREATE INDEX scans_by_comparison ON scans (compare_for) WHERE compare_for IS NOT NULL;
+  `,
 ];

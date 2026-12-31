@@ -1,3 +1,4 @@
+export { type News, whatIsNew } from './compare.ts';
 export {
   evaluatePhase,
   type Finding,
@@ -6,4 +7,4 @@ export {
   type StepInput,
   type Topic,
 } from './evaluate.ts';
-export { type OverallInput, type OverallResult, overallResult } from './overall.ts';
+export { type OverallInput, type OverallResult, overallResult, withNews } from './overall.ts';

@@ -1,8 +1,11 @@
 import {
   type Coverage,
+  comparisonText,
   coverageText,
   type Evidence,
   factsText,
+  linesOf,
+  newFirst,
   type PackageFacts,
   resultText,
   type ScanReport,
@@ -66,11 +69,14 @@ export function reportLines(
   if (asks) lines.push('');
   else paragraph(failed ? `${report.error ?? ''} There is no result.` : (report.summary ?? ''));
 
-  const tags = tagsOf(report);
-  for (const tag of tags.slice(0, MOST_TAGS)) lines.push(...tagLines(tag, report.evidence, c));
+  const news = report.comparison?.news ?? [];
+  const tags = newFirst({ ...report, tags: tagsOf(report) });
+  for (const tag of tags.slice(0, MOST_TAGS))
+    lines.push(...tagLines(tag, linesOf(report, tag), news.includes(tag), c));
   if (tags.length > MOST_TAGS) lines.push(`      and ${tags.length - MOST_TAGS} more in the report`);
   if (tags.length > 0) lines.push('');
   if (asks) paragraph(report.summary ?? '');
+  if (report.comparison) paragraph(comparisonText(report.comparison));
 
   if (report.explanation) {
     lines.push(...wrap(plain(report.explanation), 76).map((line) => `      ${line}`));
@@ -86,12 +92,12 @@ export function reportLines(
 }
 
 /** A tag, and below it what it is based on, unless the tag already says it all. */
-function tagLines(tag: string, evidence: Evidence[], c: ReturnType<typeof paint>): string[] {
-  const seen = [...new Set(evidence.filter((line) => line.tag === tag).map(({ target }) => target))];
+function tagLines(tag: string, evidence: Evidence[], isNew: boolean, c: ReturnType<typeof paint>): string[] {
+  const seen = [...new Set(evidence.map(({ target }) => target))];
   const examples = seen.filter((target) => !tag.includes(target));
   const more = examples.length - MOST_EXAMPLES;
   return [
-    `      * ${c('bold', plain(tag))}`,
+    `      * ${isNew ? `${c('yellow', c('bold', 'NEW'))} ` : ''}${c('bold', plain(tag))}`,
     ...examples.slice(0, MOST_EXAMPLES).map((target) => `          ${plain(target).slice(0, 200)}`),
     ...(more > 0 ? [c('dim', `          and ${more} more`)] : []),
   ];

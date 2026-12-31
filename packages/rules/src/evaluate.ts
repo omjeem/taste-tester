@@ -101,10 +101,12 @@ function giveTags(findings: Finding[], phase: Phase): void {
     groups.set(about, [...(groups.get(about) ?? []), finding]);
   }
   for (const group of groups.values()) {
-    const tag = `${words(group)}${phase === 'install' ? ' on install' : ''}`;
+    const tag = `${words(group)}${suffix(phase)}`;
     for (const finding of group) finding.tag = tag;
   }
 }
+
+export const suffix = (phase: Phase): string => (phase === 'install' ? ' on install' : '');
 
 /** What a package does, as a fact. It must also be fair to a package that does it for a good reason. */
 function words(group: Finding[]): string {
@@ -141,7 +143,7 @@ function words(group: Finding[]): string {
 }
 
 /** "a.com and 2 more servers". The names come from the package, so a very long one is cut. */
-function counted([first = '', ...more]: string[], what: string): string {
+export function counted([first = '', ...more]: string[], what: string): string {
   const name = first.length > 60 ? `${first.slice(0, 59)}…` : first;
   if (more.length === 0) return name;
   return `${name} and ${more.length} more ${what}${more.length === 1 ? '' : 's'}`;

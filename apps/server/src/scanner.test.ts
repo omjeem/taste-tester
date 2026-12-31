@@ -15,6 +15,7 @@ const info = (over: Partial<PackageInfo> = {}): PackageInfo => ({
   readme: null,
   publishedAt: null,
   firstPublishedAt: null,
+  olderVersion: null,
   installScripts: [],
   commands: [],
   demo: false,

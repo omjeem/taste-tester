@@ -39,6 +39,8 @@ function report(verdict: Verdict | null, over: Partial<ScanReport> = {}): ScanRe
     startedAt: NOW,
     queuePosition: null,
     tags: [],
+    comparison: null,
+    comparedFor: null,
     explanation: null,
     coverage: null,
     description: null,
@@ -393,6 +395,51 @@ test('shows the tags with what they are based on, and asks whether they fit', as
   const red = await taste(['add', 'cool-dates'], { saved: attack });
   assert.match(red.out, /\[X\] Acts like an attack.*\n +It opened x and tried to contact y\./);
   assert.deepEqual(red.asked, ['Install cool-dates@1.2.0 anyway?']);
+});
+
+test('waits for an older version, and marks what is new', async () => {
+  const line = (id: number, tag: string, target: string) =>
+    ({
+      id,
+      stepId: 1,
+      phase: 'install',
+      type: 'script',
+      target,
+      process: 'x',
+      blocked: false,
+      tag,
+      note: 'n',
+    }) as const;
+  const older = { version: '1.1.0', news: [], lines: [], only: null };
+  const evidence = [line(1, 'Runs a script on install', 'node x.js')];
+  const scan = (over: Partial<ScanReport>) =>
+    report('yellow', {
+      tags: ['Opens AWS logins', 'Runs a script on install'],
+      evidence,
+      summary: 'Q?',
+      ...over,
+    });
+  const running = scan({ comparison: { ...older, state: 'running' } });
+  const done = scan({
+    comparison: { ...older, state: 'done', news: ['Runs a script on install'], lines: [1] },
+  });
+  const result = await taste(['check', 'cool-dates'], { polls: [running, running, done] });
+  assert.ok(result.statuses.includes('Testing 1.1.0 as well, to see what is new'));
+  assert.match(
+    result.out,
+    /\* NEW Runs a script on install\n +node x\.js\n +\* Opens AWS logins\n\n +Q\?\n\n +"New" means that 1\.1\.0 did not/,
+  );
+  assert.equal(result.out.match(/Runs a script on install/g)?.length, 1, 'not listed twice');
+
+  const nothing = await taste(['check', 'x'], { saved: scan({ comparison: { ...older, state: 'done' } }) });
+  assert.match(nothing.out, /Nothing new since 1\.1\.0\./);
+  const forever = await taste(['check', 'x'], { saved: running });
+  assert.match(
+    forever.out,
+    /Testing 1\.1\.0 as well/,
+    'the result is shown, even when the comparison never ends',
+  );
+  assert.ok(forever.waits.reduce((sum, ms) => sum + ms, 0) <= 5 * 60_000);
 });
 
 test('text from a package cannot control the terminal', async () => {

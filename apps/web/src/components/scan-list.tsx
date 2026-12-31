@@ -1,4 +1,4 @@
-import { packagePath, type ScanSummary } from '@taste/shared';
+import { newFirst, packagePath, type ScanSummary } from '@taste/shared';
 import { Link } from 'react-router';
 import { ago } from '../lib/time.ts';
 import { Tags } from './tags.tsx';
@@ -37,9 +37,9 @@ export function ScanList({ scans }: { scans: ScanSummary[] }) {
                 <DemoLabel />
               </span>
             )}
-            {scan.tags.length > 0 && (
+            {newFirst(scan).length > 0 && (
               <div className="mt-1.5">
-                <Tags tags={scan.tags} most={3} />
+                <Tags scan={scan} most={3} />
               </div>
             )}
           </div>

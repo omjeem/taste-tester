@@ -4,6 +4,7 @@ import { createLlm, LlmError } from '@taste/llm';
 import { createSandbox } from '@taste/sandbox';
 import { RULES_VERSION } from '@taste/shared';
 import { buildApp } from './app.ts';
+import { Comparer } from './comparer.ts';
 import { createKeepAwake } from './keep-awake.ts';
 import { LiveUpdates } from './live.ts';
 import { cached, createRegistry } from './registry.ts';
@@ -29,6 +30,7 @@ try {
     store,
     sandbox,
     scanner,
+    comparer: new Comparer({ store, registry, onChange }),
     onChange,
     keepDirty: config.keepDirty,
     keepAwake: createKeepAwake(),
