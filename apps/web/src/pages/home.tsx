@@ -2,6 +2,7 @@ import { packagePath, resultText, type ScanSummary } from '@taste/shared';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { CopyLine } from '../components/copy.tsx';
+import { FlyLink } from '../components/layout.tsx';
 import { ScanBox } from '../components/scan-box.tsx';
 import { DemoLabel, ScanList } from '../components/scan-list.tsx';
 import { Loading, Problem } from '../components/states.tsx';
@@ -21,11 +22,12 @@ export function HomePage() {
       <section className="grid items-start gap-x-14 gap-y-12 lg:grid-cols-[1.15fr_1fr]">
         <div className="space-y-7">
           <h1 className="text-[2.6rem] leading-[1.05] tracking-tight sm:text-6xl">
-            Let a throwaway computer try that npm package first
+            A food taster for npm packages
           </h1>
           <p className="max-w-prose text-xl leading-snug text-ink-soft">
-            TasteTester installs and uses a package on an isolated machine that holds only fake secrets. Then
-            it shows you which files, servers and programs the package went for.
+            Before a package touches your computer, TasteTester tries it on a throwaway one: a <FlyLink />{' '}
+            Sprite that holds only fake secrets. Then you see which files the package opened, which servers it
+            tried to reach and which programs it ran.
           </p>
           <ScanBox />
           <div className="space-y-2">
@@ -65,23 +67,57 @@ export function HomePage() {
         </ol>
       </section>
 
+      <section
+        aria-labelledby="taster"
+        className="grid gap-x-14 gap-y-8 rounded-2xl bg-aubergine-tint px-5 py-8 sm:px-9 sm:py-10 lg:grid-cols-[2fr_3fr]"
+      >
+        <div>
+          <h2 id="taster" className="text-3xl">
+            The taster is a Fly.io Sprite
+          </h2>
+          <p className="mt-4 max-w-prose">
+            Kings had someone try their food first, in case it was poisoned. Here the package is the food,
+            your computer is the king, and the taster is a{' '}
+            <a className="link" href="https://fly.io/sprites">
+              Sprite
+            </a>
+            : a whole Linux computer that <FlyLink /> runs in the cloud. Everything else here depends on it.
+          </p>
+        </div>
+        <dl className="divide-y divide-rim-strong/40 border-y border-rim-strong/40">
+          <Row name="Own machine">
+            Every test has a whole virtual machine to itself, separate from this website and from your
+            computer.
+          </Row>
+          <Row name="Clean start">
+            Fly.io keeps an untouched copy of that machine and brings it back within seconds, before and after
+            every test.
+          </Row>
+          <Row name="Network lock">
+            Which servers can be reached is controlled from outside the machine, where the package cannot
+            change it.
+          </Row>
+          <Row name="This website">
+            It lives on another Sprite, which never runs a package under test and sleeps when nobody visits.
+          </Row>
+        </dl>
+      </section>
+
       <section aria-labelledby="recorded" className="grid gap-x-14 gap-y-10 lg:grid-cols-2">
         <div>
           <h2 id="recorded" className="text-3xl">
             What gets recorded
           </h2>
           <dl className="mt-5 divide-y divide-rim border-y border-rim">
-            <Recorded name="Files">
+            <Row name="Files">
               Every file it opens, changes or only looks for, even when the file is not there.
-            </Recorded>
-            <Recorded name="Servers">Every server it tries to reach. Blocked attempts count too.</Recorded>
-            <Recorded name="Programs">Every command it starts, and anything it leaves running.</Recorded>
-            <Recorded name="Variables">
+            </Row>
+            <Row name="Servers">Every server it tries to reach. Blocked attempts count too.</Row>
+            <Row name="Programs">Every command it starts, and anything it leaves running.</Row>
+            <Row name="Variables">
               The names of the environment variables it asks for, never their values.
-            </Recorded>
-            <Recorded name="Planted secrets">
-              Any copy of the fake keys and tokens we leave out for it.
-            </Recorded>
+            </Row>
+            <Row name="Planted secrets">Any copy of the fake keys and tokens we leave out for it.</Row>
           </dl>
         </div>
         <div>
@@ -125,7 +161,7 @@ function Course({ number, title, children }: { number: number; title: string; ch
   );
 }
 
-function Recorded({ name, children }: { name: string; children: ReactNode }) {
+function Row({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="grid gap-x-5 gap-y-0.5 py-3 sm:grid-cols-[9rem_1fr]">
       <dt className="font-semibold">{name}</dt>

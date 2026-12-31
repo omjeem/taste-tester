@@ -15,6 +15,15 @@ function Spoon() {
   );
 }
 
+/** Fly.io asks that its name links to its home page. Its logo would need their written permission. */
+export function FlyLink() {
+  return (
+    <a className="link" href="https://fly.io">
+      Fly.io
+    </a>
+  );
+}
+
 function NavItem({ to, children }: { to: string; children: ReactNode }) {
   return (
     <NavLink
@@ -75,6 +84,9 @@ export function Layout() {
           <p>
             There are no accounts. This site sets one cookie, a random number that counts your new tests and
             keeps your list of tests.
+          </p>
+          <p>
+            TasteTester is an independent project that runs on <FlyLink /> Sprites.
           </p>
         </div>
       </footer>

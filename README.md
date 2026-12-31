@@ -1,15 +1,21 @@
 # TasteTester
 
-Test an npm package on a throwaway computer before it touches yours.
+A food taster for npm packages: it tries them on a throwaway computer before they touch yours.
+
+**Try it at [taste-main-caqfb.sprites.app](https://taste-main-caqfb.sprites.app)**. You need no account. Or use the
+command from your terminal:
 
 ```sh
 taste add cool-dates      # instead of: npm install cool-dates
 ```
 
-TasteTester installs and uses the package inside an isolated [Fly.io Sprite](https://fly.io/sprites) that holds only
-fake secrets. It records what the package does and tells you in a few tags, such as "Opens AWS logins" or "Contacts
-example.com on install". If there is nothing to know, the command installs that exact version on your computer. If there
-is, it shows you the tags and asks first.
+Kings had someone try their food first, in case it was poisoned. Developers don't: we type `npm install`, and a
+stranger's code can open our files and saved passwords.
+
+With TasteTester, a throwaway computer tries the package first: a [Sprite](https://fly.io/sprites) at
+[Fly.io](https://fly.io) that holds only fake secrets. TasteTester installs and uses the package there, records what it
+does and tells you in a few tags, such as "Opens AWS logins" or "Contacts example.com on install". If there is nothing to
+know, the command installs that exact version on your computer. If there is, it shows you the tags and asks first.
 
 ## The problem
 
@@ -26,6 +32,22 @@ loads the package and calls it. That is where a careful attacker would hide.
 4. **Label.** Fixed rules turn the recording into tags. Every tag links to what was recorded.
 5. **Explain.** The language model describes it in plain words. It never decides the result, and it never says whether
    something is normal for a package: it would believe a thief with a familiar name.
+
+## What Fly.io does here
+
+Everything runs on Sprites: full Linux computers in the cloud that can go back to a saved state within seconds. That is
+what makes a clean machine for every single test practical.
+
+| What a test needs           | What Fly.io does                                                                                                     |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| A place for unknown code    | Each test has a full virtual machine to itself, so there is no shared kernel to reach the app or other tests through |
+| A clean start               | Fly.io keeps a checkpoint of the untouched machine. Restoring it takes about two seconds                             |
+| A network that stays locked | The network policy is enforced outside the machine, where a package cannot switch it off                             |
+| A language model            | The app calls Gemini through [a connector](#the-gemini-connector), so the key for it is never on the machine         |
+| A home for the app          | The website, the queue and the database are on a Sprite of their own                                                 |
+| Low cost                    | A Sprite sleeps when nothing happens, so waiting for the next test costs almost nothing                              |
+
+TasteTester is an independent project. It is not made or endorsed by Fly.io.
 
 ## What the result means
 
@@ -100,13 +122,6 @@ Sprite. Scans wait in a queue in SQLite, so a restart loses nothing.
 | `packages/config`  | Reads and checks the settings                                        |
 | `packages/shared`  | Types and wording that the server, web app and command share         |
 | `sandbox-assets`   | Scripts that run on the test Sprite                                  |
-
-### Why Sprites
-
-- A Sprite is a full virtual machine, so a package cannot reach the app or other tests through a shared kernel.
-- Restoring a checkpoint takes about two seconds. That makes a clean machine for every single test practical.
-- The network policy is enforced outside the machine, where a package cannot switch it off.
-- A Sprite sleeps when nothing happens, so waiting for the next test costs almost nothing.
 
 ### The Gemini connector
 
