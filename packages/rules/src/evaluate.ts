@@ -7,6 +7,7 @@ import {
   NORMAL_FOR_PROGRAM,
   NORMAL_HOSTS,
   NORMAL_PATHS,
+  OPENS_FOR_ITSELF,
   OTHER_PLACES,
   PLANTED_VARIABLES,
   type Place,
@@ -244,6 +245,10 @@ function findingsFor(step: StepInput, input: PhaseInput): Finding[] {
     } else if (place?.settings) {
       const note = `${did} npm's settings file, which can also hold a token.${details(file)}`;
       add('private', 'file', file.path, file.by, note, { place, use });
+    } else if (place && opensForItself(file)) {
+      const path = file.path.replace(/^\/proc\/\d+\//, '/proc/<number>/');
+      const note = `The package started ${file.by.program}, which opens this for itself and does not pass it on.`;
+      add(null, 'file', path, file.by, note);
     } else if (place && !isNormalForProgram(file)) {
       const note = `${did} a place where secrets are kept.${details(file)}`;
       add('private', 'file', file.path, file.by, note, { place, use });
@@ -422,6 +427,11 @@ function isNormal(file: FileUse, tried: Set<string>): boolean {
 function isNormalForProgram({ by, path }: FileUse): boolean {
   const program = (by.program ?? '').replace(/^python[\d.]*$/, 'python');
   return NORMAL_FOR_PROGRAM[program]?.some((pattern) => pattern.test(path)) ?? false;
+}
+
+function opensForItself({ by, path }: FileUse): boolean {
+  const known = OPENS_FOR_ITSELF[by.program ?? ''];
+  return !!known && known.where.test(path) && known.command.test(by.command);
 }
 
 /**

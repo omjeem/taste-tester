@@ -143,6 +143,19 @@ export const NORMAL_FOR_PROGRAM: Record<string, RegExp[]> = {
   ],
 };
 
+/**
+ * Private files that a well-known program opens for itself, even when it was asked for something else. This only counts for
+ * ways of starting it that cannot pass the content on: "ps e" prints the variables of other programs, and "gh auth token"
+ * a login. An "e" in any option of ps could mean that, except in the list of columns after "o".
+ */
+export const OPENS_FOR_ITSELF: Record<string, { where: RegExp; command: RegExp }> = {
+  ps: {
+    where: /^\/proc\/\d+\/environ$/,
+    command: /^ps(?!.*env)( -?[a-df-np-zA-DF-NP-Z]*o [\w:,%=]+| -?[a-df-np-zA-DF-NP-Z]+| [\d,]+)*$/,
+  },
+  gh: { where: /\/\.config\/gh(\/|$)/, command: /^gh --version$/ },
+};
+
 /** Hosts that npm needs. nodejs.org has the headers for native code. Any later contact is only noted. */
 export const NORMAL_HOSTS: RegExp[] = [/^registry\.npmjs\.org$/, /^nodejs\.org$/];
 

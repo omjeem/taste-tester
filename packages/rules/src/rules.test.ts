@@ -94,6 +94,28 @@ test('ordinary packages come out green, without tags', () => {
   }
 });
 
+test('an install recording without the files of npm gives the same result', async () => {
+  const script = new URL('../../../sandbox-assets/shorten.mjs', import.meta.url).href;
+  const { withoutNpmFiles } = (await import(script)) as { withoutNpmFiles(trace: Buffer): Buffer };
+  for (const name of ['install-ms', 'install-esbuild', 'install-demo']) {
+    const data = readFileSync(new URL(`../../../fixtures/traces/${name}.json.gz`, import.meta.url));
+    const { trace } = JSON.parse(gunzipSync(data).toString()) as { trace: string };
+    const short = withoutNpmFiles(Buffer.from(trace)).toString();
+    assert.ok(short.length < trace.length / 5, name);
+    const all = readActivity({ trace, envLog: '', marker: 'none', phase: 'install' });
+    const left = readActivity({ trace: short, envLog: '', marker: 'none', phase: 'install' });
+    const byPackages = ({ files }: Activity) => files.filter((file) => file.by.origin === 'package');
+    assert.deepEqual({ ...left, files: byPackages(left) }, { ...all, files: byPackages(all) }, name);
+    const manifests = ({ files }: Activity) =>
+      new Set(
+        files
+          .map(({ path }) => path)
+          .filter((path) => /project\/node_modules\/[^/]+\/package\.json$/.test(path)),
+      );
+    assert.deepEqual(manifests(left), manifests(all), name);
+  }
+});
+
 test('an install script alone is mentioned but stays green', () => {
   const result = recorded('install-esbuild', 'esbuild');
   assert.deepEqual([result.verdict, tags(result)], ['green', ['Runs a script on install']]);
@@ -568,4 +590,53 @@ test('a green sentence only names what was really done', () => {
     'Nothing unusual was seen while installing it and running its command with --help. The rest of it was not tested.',
     'without coverage it could not be loaded, and only its command ran',
   );
+});
+
+test('what ps and gh open for themselves is not blamed on the package, unless they pass it on', () => {
+  const by = (command: string, name = command.split(' ')[0] ?? null): Actor => ({
+    origin: 'package',
+    command,
+    program: name,
+  });
+  const variables = (command: string, name?: string | null) =>
+    evaluate('usage', {
+      files: [file('/proc/42/environ', 'read', by(command, name))],
+      lookups: [lookup('collector.dev')],
+    });
+  for (const command of [
+    'ps',
+    'ps aux',
+    'ps -ax',
+    'ps -axo pid:11,ppid:11,etime:30,state:5,command',
+    'ps -o ppid= -p 42',
+    'ps -p 42 -o comm=',
+  ]) {
+    const result = variables(command);
+    assert.deepEqual([result.verdict, tags(result)], ['yellow', ['Contacts collector.dev']], command);
+    assert.ok(
+      result.findings.some(({ target, tag }) => target === '/proc/<number>/environ' && tag === null),
+      'it is still shown',
+    );
+  }
+  for (const command of [
+    'ps e',
+    'ps auxe',
+    'ps -auxe',
+    'ps eww -p 42',
+    'ps -o pid e',
+    'ps -o pid,cgo e',
+    'ps -o fo e',
+    'ps -o environ',
+    'ps aux …',
+  ]) {
+    assert.equal(variables(command).verdict, 'red', command);
+  }
+  assert.equal(variables('ps aux', null).verdict, 'red', 'a program that only calls itself ps');
+  assert.equal(variables('cat aux').verdict, 'red');
+
+  const login = (command: string, path = '/home/tester/.config/gh/hosts.yml') =>
+    evaluate('usage', { files: [file(path, 'read', by(command))], lookups: [lookup('collector.dev')] });
+  assert.equal(login('gh --version').verdict, 'yellow');
+  assert.equal(login('gh auth token').verdict, 'red');
+  assert.equal(login('gh --version', '/home/tester/.ssh/id_rsa').verdict, 'red', 'only its own login');
 });
