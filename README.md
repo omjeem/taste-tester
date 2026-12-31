@@ -123,42 +123,10 @@ usually new and hardly used. What counts as private or normal, and the words for
 
 ## Architecture
 
-```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 20, "rankSpacing": 24, "padding": 6}}}%%
-flowchart LR
-  you["<b>You</b><br/>website or<br/>taste command"]
-
-  subgraph fly["Fly.io"]
-    subgraph main["Main Sprite: runs the app"]
-      direction TB
-      api["<b>Website and API</b><br/>React, Fastify"]
-      queue[("<b>Queue and results</b><br/>SQLite")]
-      agent(["<b>3. Agent</b><br/>reads the README, then<br/>goes round: chooses,<br/>writes a script, looks"])
-      rules["<b>4. Fixed rules</b><br/>decide the result"]
-      api --> queue --> agent --> rules
-    end
-    subgraph test["Test Sprite: throwaway"]
-      direction TB
-      copy["<b>1. Clean copy</b><br/>put back before<br/>and after a test"]
-      package["<b>2. The package</b><br/>installed and used,<br/>between fake secrets"]
-      recorder["<b>Recorder</b><br/>strace notes files,<br/>servers, programs"]
-      copy --> package --> recorder
-    end
-    connector{{"<b>Connector</b><br/>adds the key"}}
-    lock{{"<b>Network lock</b><br/>npm for the install,<br/>then nothing"}}
-  end
-
-  gemini["<b>Gemini</b><br/>language model"]
-  npm["<b>npm</b><br/>registry"]
-
-  you <--> main
-  main <-->|"scripts,<br/>what<br/>happened"| test
-  main <--> connector <--> gemini
-  test <--> lock <--> npm
-
-  classDef star fill:#4b2447,stroke:#4b2447,color:#ffffff
-  class agent star
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/architecture-dark.png">
+  <img src=".github/architecture-light.png" alt="You send a package from the browser or with the taste command to the main Sprite on Fly.io. There, the website and API put it in a queue. The agent reads the README, chooses what to try, writes a script, looks at what happened, and goes on until it has seen enough. Its scripts run on the test Sprite, a throwaway computer with a clean copy, the package, fake secrets and a recorder. Fixed rules turn the recording into tags. The main Sprite reaches Gemini through a connector that adds the key. The test Sprite reaches only the npm registry, and only while installing.">
+</picture>
 
 The numbers are the first four steps from [above](#how-a-test-works). The main Sprite never runs an unknown package or
 a script that the model wrote. Everything unknown happens on the test Sprite. Scans wait in a queue in SQLite, so a

@@ -15,7 +15,7 @@ export function StepNumber({ children, onAgent = false }: { children: number; on
 
 /**
  * What runs where, and what goes back and forth. It is drawn with ordinary text and boxes, so it can be read aloud,
- * follows the colours of the page and folds up on a phone.
+ * follows the colours of the page and folds up on a phone. The README shows pictures of it, .github/architecture-*.png.
  */
 export function Architecture() {
   return (
