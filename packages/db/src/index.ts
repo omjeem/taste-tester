@@ -61,7 +61,7 @@ export type ScanRequest = PackageDetails & {
   /** Null for our own scripts, which have no limits. */
   by: Asker | null;
 };
-export type LimitName = 'visitor' | 'address' | 'everyone' | 'at_once' | 'waiting';
+export type LimitName = 'visitor' | 'address' | 'everyone' | 'at_once' | 'waiting' | 'no_machine';
 export type RequestResult =
   | { kind: 'saved' | 'joined' | 'created'; scan: ScanSummary }
   | { kind: 'limit'; which: LimitName; retryAt: number | null };
@@ -389,6 +389,7 @@ export class Store {
       comparedFor: newer ? { id: text(newer.id), version: text(newer.version) } : null,
       stage: text(row.stage) as Stage,
       queuePosition: ahead,
+      testMachines: row.status === 'queued' ? this.machines() : null,
       explanation: maybeText(row.explanation),
       error: maybeText(row.error),
       coverage: row.coverage ? (JSON.parse(text(row.coverage)) as Coverage) : null,
@@ -511,6 +512,13 @@ export class Store {
     return this.#all('SELECT * FROM sprites ORDER BY name').map(toSprite);
   }
 
+  /** Whether there is a test Sprite that will take a waiting scan sooner or later. */
+  machines(): 'ready' | 'broken' | 'none' {
+    const all = this.sprites().map((sprite) => sprite.status);
+    if (all.some((status) => status === 'free' || status === 'busy')) return 'ready';
+    return all.includes('broken') ? 'broken' : 'none';
+  }
+
   setSprite(name: string, status: SpriteStatus, lastError: string | null = null, now = Date.now()): void {
     this.#run(
       `UPDATE sprites SET status = ?, last_error = ?, scan_id = CASE WHEN ? = 'busy' THEN scan_id ELSE NULL END,
@@ -560,6 +568,8 @@ export class Store {
 
   /** The first limit that a new scan would break, or null when there is room. */
   #limit({ visitor, address, limits }: Asker, now: number): RequestResult | null {
+    // Better to say so at once than to let somebody wait for nothing.
+    if (this.machines() === 'none') return { kind: 'limit', which: 'no_machine', retryAt: null };
     const daily: [LimitName, number[], number][] = [
       ['visitor', this.#started('visitor', visitor, now), limits.perVisitor],
       ['address', address ? this.#started('address', address, now) : [], limits.perAddress],

@@ -461,3 +461,29 @@ test('waits for a comparison, saves it, and gives up when the rules changed', ()
     rmSync(dir, { recursive: true });
   }
 });
+
+test('nobody waits for a test machine that never comes', () => {
+  const store = setup();
+  const id = finished(store, 'yellow');
+  const visitor = by('v1', null);
+  const ready = store.requestScan(ask({ package: 'a', by: visitor }), NOW);
+  assert.ok(ready.kind === 'created');
+  const machines = () => store.report(ready.scan.id)?.testMachines;
+  assert.equal(machines(), 'ready');
+
+  store.setSprite('taste-test-1', 'broken', 'the API was busy');
+  assert.equal(machines(), 'broken');
+  assert.equal(store.requestScan(ask({ package: 'b', by: visitor }), NOW).kind, 'created', 'that passes');
+
+  store.setSprite('taste-test-1', 'unprepared');
+  assert.equal(machines(), 'none');
+  const refused = store.requestScan(ask({ package: 'c', by: visitor }), NOW);
+  assert.deepEqual(refused, { kind: 'limit', which: 'no_machine', retryAt: null });
+  assert.equal(store.requestScan(ask({ by: visitor }), NOW).kind, 'saved', 'saved results still work');
+  assert.equal(
+    store.requestScan(ask({ package: 'd' }), NOW).kind,
+    'created',
+    'our own scripts may prepare work',
+  );
+  assert.equal(store.report(id)?.testMachines, null, 'a finished test waits for nothing');
+});

@@ -41,6 +41,7 @@ function report(verdict: Verdict | null, over: Partial<ScanReport> = {}): ScanRe
     tags: [],
     comparison: null,
     comparedFor: null,
+    testMachines: null,
     explanation: null,
     coverage: null,
     description: null,
@@ -440,6 +441,21 @@ test('waits for an older version, and marks what is new', async () => {
     'the result is shown, even when the comparison never ends',
   );
   assert.ok(forever.waits.reduce((sum, ms) => sum + ms, 0) <= 5 * 60_000);
+});
+
+test('does not wait for a test machine that never comes', async () => {
+  const waits = (testMachines: ScanReport['testMachines']) =>
+    report(null, { status: 'queued', stage: 'waiting', testMachines });
+  const never = await taste(['add', 'cool-dates'], { polls: [waits('none')], answer: true });
+  assert.deepEqual([never.exit, never.npm, never.waits], [2, [], []]);
+  assert.match(never.err, /No test machine is set up here/);
+
+  const later = await taste(['check', 'cool-dates'], {
+    polls: [waits('broken'), waits('ready'), report('green')],
+  });
+  assert.equal(later.exit, 0, 'a problem with the machines passes');
+  assert.ok(later.statuses.some((line) => line.startsWith('All test machines have a problem right now')));
+  assert.ok(later.statuses.includes('Waiting for a free test machine'));
 });
 
 test('text from a package cannot control the terminal', async () => {

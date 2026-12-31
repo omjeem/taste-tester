@@ -68,6 +68,7 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
     everyone: 'All visitors together have used up the new tests for today. Saved results still work.',
     at_once: `${limits.atOnce} of your tests are not finished yet. Wait for one of them first.`,
     waiting: 'Too many tests are waiting right now. Try again in a few minutes.',
+    no_machine: 'No test machine is set up here, so new tests cannot start. Saved results still work.',
   };
 
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
@@ -188,7 +189,8 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
     });
     if (result.kind === 'limit') {
       const { which, retryAt } = result;
-      throw new Refused(429, whyNot[which], { code: which, ...(retryAt && { retryAt }) });
+      const status = which === 'no_machine' ? 503 : 429;
+      throw new Refused(status, whyNot[which], { code: which, ...(retryAt && { retryAt }) });
     }
     store.saveFacts(info.name, { weeklyDownloads: null, firstPublishedAt: info.firstPublishedAt });
     if (result.kind === 'created') worker.wake();

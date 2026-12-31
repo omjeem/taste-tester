@@ -8,6 +8,7 @@ import {
   FAILED_TEXT,
   linesOf,
   newFirst,
+  noMachineText,
   resultText,
   type ScanReport,
   SHORT_TEXT,
@@ -79,6 +80,12 @@ test('says what a comparison means, also when it is not complete', () => {
     say({ only: 'install' }),
     'Nothing new since 1.0.0. Only installing it could be compared, because using 1.0.0 could not be tested.',
   );
+});
+
+test('only says that something is wrong with the machines when it is', () => {
+  for (const testMachines of ['ready', null] as const) assert.equal(noMachineText({ testMachines }), null);
+  assert.match(noMachineText({ testMachines: 'none' }) ?? '', /says nothing about the package/);
+  assert.match(noMachineText({ testMachines: 'broken' }) ?? '', /tried again/);
 });
 
 test('describes coverage without overstating it', () => {

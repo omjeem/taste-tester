@@ -105,6 +105,11 @@ export const scanReport = scanSummary.extend({
   stage,
   /** Scans ahead of this one, while it waits. */
   queuePosition: z.number().int().nullable(),
+  /**
+   * While it waits, whether a test machine will come. broken: all of them have a problem and are tried again every few
+   * minutes. none: there is none that could ever run it, until somebody sets one up.
+   */
+  testMachines: z.enum(['ready', 'broken', 'none']).nullable(),
   /** Written by the language model from the evidence. Null when it was not available. */
   explanation: z.string().nullable(),
   error: z.string().nullable(),
@@ -137,6 +142,15 @@ export function resultText(scan: Pick<ScanSummary, 'status' | 'verdict'>, words 
   if (scan.status === 'running') return 'Testing now';
   if (scan.status === 'failed' || !scan.verdict) return FAILED_TEXT;
   return words[scan.verdict];
+}
+
+/** Why a waiting test does not start, when it is more than a queue. Null when it is only a matter of time. */
+export function noMachineText({ testMachines }: Pick<ScanReport, 'testMachines'>): string | null {
+  if (testMachines === 'none')
+    return 'No test machine is set up here, so this test cannot start. That says nothing about the package.';
+  if (testMachines === 'broken')
+    return 'All test machines have a problem right now. They are tried again every few minutes.';
+  return null;
 }
 
 /** A test that is not finished has no result yet, but what it saw so far already has tags. */

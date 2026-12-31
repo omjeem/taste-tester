@@ -384,3 +384,16 @@ test('an example about one version stays with that version', async () => {
   assert.equal(latest('chalk')?.id, newest);
   assert.equal(latest('esbuild'), null, 'nobody tested it here yet');
 });
+
+test('says at once when there is no test machine, instead of letting people wait', async () => {
+  const { store, visitor, woken } = await setup();
+  saved(store, 'known', 'green');
+  store.setSprite('taste-test-1', 'unprepared');
+  const { start, get } = visitor();
+  const refused = await start('new-one');
+  assert.deepEqual([refused.statusCode, refused.json().code], [503, 'no_machine']);
+  assert.match(refused.json().error, /No test machine is set up here/);
+  assert.equal(woken(), 0);
+  assert.equal((await start('known@1.0.0')).json().kind, 'saved');
+  assert.equal((await get('/api/my-tests')).json().usedToday, 0, 'it does not count');
+});

@@ -3,6 +3,7 @@ import {
   isExactVersion,
   isValidPackageName,
   NO_FACTS,
+  noMachineText,
   type PackageFacts,
   type PackageSpec,
   packageFacts,
@@ -208,6 +209,7 @@ class Command {
     let failures = 0;
     let comparingSince: number | null = null;
     while (world.now() < stopAt) {
+      let hopeless: string | null = null;
       try {
         const report = await this.#api<ScanReport>(`/api/scans/${encodeURIComponent(id)}`);
         failures = 0;
@@ -220,8 +222,10 @@ class Command {
           await world.sleep(POLL_MS);
           continue;
         }
+        const stuck = noMachineText(report);
+        if (report.testMachines === 'none') hopeless = stuck;
         const ahead = report.queuePosition ? `, ${report.queuePosition} ahead` : '';
-        world.status(`${STAGE_TEXT[report.stage] ?? 'Working'}${ahead}`);
+        world.status(stuck ?? `${STAGE_TEXT[report.stage] ?? 'Working'}${ahead}`);
       } catch (error) {
         // One lost request is no reason to give up on a test that is still running.
         if (++failures >= 5) throw error;
@@ -229,6 +233,7 @@ class Command {
         const pause = error instanceof Problem && error.retryAt ? error.retryAt - world.now() : 0;
         if (pause > 0) await world.sleep(Math.min(pause, 60_000));
       }
+      if (hopeless) throw new Problem(hopeless);
       await world.sleep(POLL_MS);
     }
     throw new Problem(`This takes unusually long. Look at it later: ${this.#settings.server}/scans/${id}`);

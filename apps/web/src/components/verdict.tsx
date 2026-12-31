@@ -78,13 +78,16 @@ export function ResultTag({ scan }: { scan: Result }) {
   );
 }
 
-/** The large result at the top of a report. */
-export function ResultStamp({ scan }: { scan: Result }) {
-  const look = lookOf(scan);
+/** The large result at the top of a report. Without any test machine nothing turns, because nothing will happen. */
+export function ResultStamp({ scan }: { scan: Result & { testMachines: string | null } }) {
+  const stuck = scan.testMachines === 'none';
+  const look = stuck ? 'failed' : lookOf(scan);
   return (
     <div className={`inline-flex items-center gap-3 rounded-xl px-4 py-3 sm:px-5 ${TONE[look]}`}>
       <Mark look={look} className="size-9" />
-      <span className="text-2xl leading-tight font-bold tracking-tight sm:text-3xl">{resultText(scan)}</span>
+      <span className="text-2xl leading-tight font-bold tracking-tight sm:text-3xl">
+        {stuck ? 'Cannot start' : resultText(scan)}
+      </span>
     </div>
   );
 }

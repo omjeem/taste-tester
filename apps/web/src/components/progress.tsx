@@ -1,4 +1,4 @@
-import type { ScanReport, Stage } from '@taste/shared';
+import { noMachineText, type ScanReport, type Stage } from '@taste/shared';
 import { Mark } from './verdict.tsx';
 
 const STAGES: { stage: Stage; text: string }[] = [
@@ -13,6 +13,13 @@ const STAGES: { stage: Stage; text: string }[] = [
 export function Progress({ report }: { report: ScanReport }) {
   const now = STAGES.findIndex(({ stage }) => stage === report.stage);
   const ahead = report.queuePosition ?? 0;
+  const stuck = noMachineText(report);
+  if (report.testMachines === 'none')
+    return (
+      <p className="max-w-prose text-xl leading-snug" aria-live="polite">
+        {stuck}
+      </p>
+    );
   return (
     <div>
       <p className="sr-only" aria-live="polite">
@@ -39,10 +46,12 @@ export function Progress({ report }: { report: ScanReport }) {
           </li>
         ))}
       </ol>
-      <p className="mt-4 text-ink-soft">
-        {report.stage === 'waiting' && ahead > 0
-          ? `${ahead} other test${ahead === 1 ? ' is' : 's are'} ahead of this one. Each takes about half a minute.`
-          : 'This usually takes about half a minute. You can close this page and come back to it.'}
+      <p className={`mt-4 max-w-prose ${stuck ? 'font-semibold' : 'text-ink-soft'}`} aria-live="polite">
+        {stuck
+          ? stuck
+          : report.stage === 'waiting' && ahead > 0
+            ? `${ahead} other test${ahead === 1 ? ' is' : 's are'} ahead of this one. Each takes about half a minute.`
+            : 'This usually takes about half a minute. You can close this page and come back to it.'}
       </p>
     </div>
   );
