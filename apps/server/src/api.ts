@@ -159,7 +159,10 @@ export function addApi(app: FastifyInstance, parts: ApiParts): void {
   });
 
   app.get('/api/presets', async () => ({
-    presets: PRESETS.map((preset) => ({ ...preset, latest: store.latestOf(preset.package) })),
+    presets: PRESETS.map((preset) => {
+      const { package: name, version } = preset;
+      return { ...preset, latest: version ? store.latest(name, version) : store.latestOf(name) };
+    }),
   }));
 
   // --- This visitor -------------------------------------------------------

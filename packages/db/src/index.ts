@@ -154,7 +154,7 @@ export class Store {
       `SELECT * FROM scans
        WHERE package = ? AND version = ? AND rules_version = ? AND status = 'done' AND compare_for IS NULL
          AND (verdict IN ('yellow', 'red') OR finished_at > ?)
-       ORDER BY finished_at DESC LIMIT 1`,
+       ORDER BY finished_at DESC, rowid DESC LIMIT 1`,
       [name, version, this.#rulesVersion, now - REUSE_FOR_MS],
     );
     return row ? toSummary(row) : null;
@@ -322,7 +322,7 @@ export class Store {
   resultOf(name: string, version: string): ScanReport | null {
     const row = this.#get(
       `SELECT id FROM scans WHERE package = ? AND version = ? AND rules_version = ? AND status = 'done' AND ${SHOWN}
-       ORDER BY finished_at DESC LIMIT 1`,
+       ORDER BY finished_at DESC, rowid DESC LIMIT 1`,
       [name, version, this.#rulesVersion],
     );
     return row ? this.report(text(row.id)) : null;
@@ -406,7 +406,7 @@ export class Store {
   latest(name: string, version: string): ScanSummary | null {
     const row = this.#get(
       `SELECT * FROM scans WHERE package = ? AND version = ? AND status = 'done' AND ${SHOWN}
-       ORDER BY compare_for IS NOT NULL, finished_at DESC LIMIT 1`,
+       ORDER BY compare_for IS NOT NULL, finished_at DESC, rowid DESC LIMIT 1`,
       [name, version],
     );
     return row ? toSummary(row) : null;
@@ -416,7 +416,7 @@ export class Store {
   latestOf(name: string): ScanSummary | null {
     const row = this.#get(
       `SELECT * FROM scans WHERE package = ? AND status = 'done' AND ${SHOWN} AND ${LISTED}
-       ORDER BY finished_at DESC LIMIT 1`,
+       ORDER BY finished_at DESC, rowid DESC LIMIT 1`,
       [name],
     );
     return row ? toSummary(row) : null;

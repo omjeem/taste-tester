@@ -41,7 +41,13 @@ export type Lookup = {
 };
 export type Asked = { kind: 'saved' | 'joined' | 'created'; scan: ScanSummary };
 export type PackagePage = { items: ScanSummary[]; total: number; page: number; pageSize: number };
-export type Preset = { package: string; about: string; demo: boolean; latest: ScanSummary | null };
+export type Preset = {
+  package: string;
+  version: string | null;
+  about: string;
+  demo: boolean;
+  latest: ScanSummary | null;
+};
 export type Presets = { presets: Preset[] };
 export type MyTests = {
   scans: (ScanSummary & { requestedAt: number })[];

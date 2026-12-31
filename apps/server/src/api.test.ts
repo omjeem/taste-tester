@@ -371,3 +371,16 @@ test('says how much a package is used, but only for packages that were tested he
   );
   assert.deepEqual(asked, ['a'], 'once for everybody');
 });
+
+test('an example about one version stays with that version', async () => {
+  const { store, visitor } = await setup();
+  const wanted = saved(store, 'swagger-ui-dist', 'yellow', { version: '5.18.0' });
+  saved(store, 'swagger-ui-dist', 'green', { version: '6.0.0' });
+  saved(store, 'chalk', 'green', { version: '1.0.0' });
+  const newest = saved(store, 'chalk', 'green', { version: '2.0.0' });
+  const { presets } = (await visitor().get('/api/presets')).json();
+  const latest = (name: string) => presets.find((p: { package: string }) => p.package === name)?.latest;
+  assert.equal(latest('swagger-ui-dist')?.id, wanted);
+  assert.equal(latest('chalk')?.id, newest);
+  assert.equal(latest('esbuild'), null, 'nobody tested it here yet');
+});

@@ -209,14 +209,19 @@ function Examples({ loaded }: { loaded: ReturnType<typeof useApi<Presets>> }) {
 
 function Example({ preset }: { preset: Preset }) {
   const { busy, problem, go } = useGo();
+  const { version } = preset;
+  const name = version ? `${preset.package}@${version}` : preset.package;
   return (
-    <li className="card flex flex-col gap-3 p-5">
+    <li className={`card flex flex-col gap-3 p-5 ${version ? 'sm:col-span-2' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-mono text-lg wrap-anywhere">{preset.package}</h3>
+        <h3 className="font-mono text-lg wrap-anywhere">
+          {preset.package}
+          {version && <span className="font-normal text-ink-soft">@{version}</span>}
+        </h3>
         {preset.latest && <ResultTag scan={preset.latest} />}
       </div>
       <div className="flex-1 space-y-2.5">
-        <p className="text-ink-soft">{preset.about}</p>
+        <p className="max-w-prose text-ink-soft">{preset.about}</p>
         {preset.latest && <Tags scan={preset.latest} most={3} />}
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
@@ -225,17 +230,17 @@ function Example({ preset }: { preset: Preset }) {
             className="link inline-flex min-h-11 items-center font-semibold"
             to={packagePath(preset.latest.package, preset.latest.version)}
           >
-            Open the report<span className="sr-only"> of {preset.package}</span>
+            Open the report<span className="sr-only"> of {name}</span>
           </Link>
         )}
         <button
           type="button"
           className="link min-h-11 font-semibold"
-          onClick={() => go(() => startTest(preset.package, true))}
+          onClick={() => go(() => startTest(name, true))}
           disabled={busy}
         >
           {busy ? 'Starting' : 'Watch a live test'}
-          <span className="sr-only"> of {preset.package}</span>
+          <span className="sr-only"> of {name}</span>
         </button>
       </div>
       {problem && (
