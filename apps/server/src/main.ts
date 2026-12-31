@@ -39,14 +39,17 @@ try {
   });
   const app = await buildApp({ config, store, registry, worker, live });
 
-  let loan: Loan | null = null;
+  let borrowing: Promise<Loan | null> = Promise.resolve(null);
   const leaving = new AbortController();
   const stop = async () => {
+    // Ctrl+C arrives twice, because npm passes it on as well. The second one must not cut the first one short.
+    if (leaving.signal.aborted) return;
     // A scan that is cut off here is tried again after the next start.
     worker.stop();
     leaving.abort();
-    setTimeout(() => process.exit(loan ? 1 : 0), loan ? 30_000 : 3000).unref();
+    setTimeout(() => process.exit(borrowFrom ? 1 : 0), borrowFrom ? 30_000 : 3000).unref();
     await app.close();
+    const loan = await borrowing;
     if (loan) {
       const names = [...loan.checkpoints.keys()].join(', ');
       await loan.giveBack().then(
@@ -59,7 +62,9 @@ try {
     }
     process.exit(0);
   };
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, stop);
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, () => void stop());
+  // When somebody closes the terminal window, nothing can be printed any more. That is no reason to crash.
+  for (const output of [process.stdout, process.stderr]) output.on('error', () => {});
 
   // Until they are borrowed again, these Sprites belong to somebody else, whatever was saved here the last time.
   if (borrowFrom)
@@ -71,12 +76,14 @@ try {
     console.log(
       `Borrowing ${testSprites.join(', ')} from ${borrowFrom}. This waits until no test runs there.`,
     );
-    loan = await borrow(borrowFrom, testSprites, leaving.signal).catch((error: Error) => {
-      console.error(`${error.message} New tests cannot start here, but saved results work.`);
+    borrowing = borrow(borrowFrom, testSprites, leaving.signal).catch((error: Error) => {
+      if (!leaving.signal.aborted)
+        console.error(`${error.message} New tests cannot start here, but saved results work.`);
       return null;
     });
-    for (const [name, checkpoint] of loan?.checkpoints ?? []) store.setCleanCheckpoint(name, checkpoint);
   }
+  const loan = await borrowing;
+  for (const [name, checkpoint] of loan?.checkpoints ?? []) store.setCleanCheckpoint(name, checkpoint);
   // Without the loan these Sprites belong to somebody else, so none is used.
   await worker.start(borrowFrom && !loan ? [] : testSprites);
   if (loan) console.log('New tests can start.');

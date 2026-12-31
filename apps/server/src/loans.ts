@@ -58,8 +58,10 @@ export async function borrow(
       checkpoints.set(name, checkpoint);
     }
   } catch (error) {
-    // All or nothing. A Sprite that is not used here should not be missing there.
-    await giveBack().catch(() => {});
+    // All or nothing. A Sprite that is not used here should not be missing there. When this was interrupted, the last one
+    // may be on its way, so it goes back as well. Returning one that was not lent does nothing.
+    const back = signal?.aborted ? names : [...checkpoints.keys()];
+    for (const name of back) await remote(host, ownersCommand('return', name)).catch(() => {});
     throw error;
   }
   return { checkpoints, giveBack };
@@ -74,17 +76,24 @@ const overSsh: Remote = (host, command, signal) =>
     const options = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=10'];
     // In a group of its own, so Ctrl+C stops the app but not the message that gives the Sprite back.
     const ssh = spawn('ssh', [...options, host, command], {
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
       ...(signal && { signal }),
     });
     let printed = '';
+    let problem = '';
     ssh.stdout.on('data', (part) => {
       printed += part;
+    });
+    ssh.stderr.on('data', (part) => {
+      problem = `${problem}${part}`.slice(-2000);
     });
     ssh.on('error', reject);
     ssh.on('close', (code) => {
       if (code === 0) resolve(printed);
-      else reject(new Error(`ssh ${host} ended with error ${code}.`));
+      else {
+        const why = problem.trim().split('\n').at(-1) ?? '';
+        reject(new Error(`ssh ${host} ended with error ${code}. ${why}`.trim()));
+      }
     });
   });

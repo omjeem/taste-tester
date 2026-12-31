@@ -73,3 +73,17 @@ test('borrows all of them or none', async () => {
   await assert.rejects(borrow('x', [NAME, 'taste-test-3'], undefined, remote), /makes no sense/);
   assert.deepEqual(sent, [`lend -- ${NAME}`, 'lend -- taste-test-3', `return -- ${NAME}`]);
 });
+
+test('stopping in the middle of borrowing leaves nothing behind', async () => {
+  const leaving = new AbortController();
+  const sent: string[] = [];
+  const remote: Remote = async (_host, command, signal) => {
+    sent.push(command.split('sandbox:')[1] ?? '');
+    if (!command.includes(':lend')) return '';
+    leaving.abort(); // Ctrl+C, just when the other side has said yes.
+    assert.equal(signal?.aborted, true);
+    throw new Error('aborted');
+  };
+  await assert.rejects(borrow('x', [NAME], leaving.signal, remote), /aborted/);
+  assert.deepEqual(sent, [`lend -- ${NAME}`, `return -- ${NAME}`]);
+});
