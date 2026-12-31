@@ -1,6 +1,10 @@
 import { type ReactNode, useEffect } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 
+export const GITHUB = 'https://github.com/omjeem/taste-tester';
+const PORTFOLIO = 'https://www.ommishra.tech/?source=taste-tester';
+const EMAIL = 'mailto:omjeem558@gmail.com?subject=TasteTester';
+
 function Spoon() {
   return (
     <svg viewBox="0 0 32 32" className="size-8 shrink-0" aria-hidden="true" focusable="false">
@@ -65,6 +69,12 @@ export function Layout() {
           <nav aria-label="Main" className="-mx-2.5 flex flex-wrap items-center">
             <NavItem to="/packages">Packages</NavItem>
             <NavItem to="/my-tests">My tests</NavItem>
+            <a
+              className="hidden min-h-11 items-center px-2.5 font-semibold underline-offset-8 hover:underline sm:inline-flex"
+              href={GITHUB}
+            >
+              GitHub
+            </a>
           </nav>
         </div>
       </header>
@@ -76,7 +86,21 @@ export function Layout() {
         <Outlet />
       </main>
       <footer className="border-t border-rim">
-        <div className="mx-auto max-w-5xl space-y-2 px-4 py-6 text-base text-ink-soft sm:px-6">
+        <div className="mx-auto max-w-5xl space-y-2 px-4 py-8 text-base text-ink-soft sm:px-6">
+          <p className="mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 text-ink">
+            <a className="button-quiet" href={EMAIL}>
+              Contact
+            </a>
+            <a className="link inline-flex min-h-11 items-center font-semibold" href={GITHUB}>
+              GitHub
+            </a>
+            <span>
+              Made by{' '}
+              <a className="link inline-flex min-h-11 items-center font-semibold" href={PORTFOLIO}>
+                ommishra.tech
+              </a>
+            </span>
+          </p>
           <p>
             TasteTester shows what it saw while a package was installed and used on a test machine. It cannot
             prove that a package has no problems.

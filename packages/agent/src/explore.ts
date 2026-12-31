@@ -1,5 +1,5 @@
 import type { Llm } from '@taste/llm';
-import type { Coverage } from '@taste/shared';
+import { type Coverage, FIXED_REASONS } from '@taste/shared';
 import { z } from 'zod';
 import { checkCode, withoutFences, wrapCode } from './check-code.ts';
 import { isHonest } from './explain.ts';
@@ -9,8 +9,6 @@ import type { Explored, ImportOutcome, Subject, UsageTools } from './types.ts';
 
 /** Loading the package is the first of these. */
 export const MAX_STEPS = 5;
-export const LOAD_REASON = 'Load the package first, to see what it offers.';
-export const SAMPLE_REASON = 'Call every function that was not tried yet with simple sample values.';
 /** Below this there is no time for another step and for saving the result. */
 const ENOUGH_SECONDS = 60;
 
@@ -36,7 +34,7 @@ type Decision = z.infer<typeof decision>;
  */
 export async function explore(input: ExploreInput): Promise<Explored> {
   const { subject, tools } = input;
-  const loaded = await tools.runImport(LOAD_REASON);
+  const loaded = await tools.runImport(FIXED_REASONS.load);
   const called = new Set<string>();
   const history: PastStep[] = [{ tool: 'run_import', reason: '', outcome: loaded }];
   let tested = loaded.ok;
@@ -70,14 +68,14 @@ export async function explore(input: ExploreInput): Promise<Explored> {
   }
 
   if (!tested && !triedCli && subject.commands.length > 0) {
-    tested = (await tools.runCli('It could not be loaded as a library, so try the command that it adds.')).ok;
+    tested = (await tools.runCli(FIXED_REASONS.command)).ok;
   }
 
   // Needs no model, so hidden behaviour can be found even when none is available.
   const sampled = new Set<string>();
   const untried = loaded.functions.filter((name) => !called.has(name));
   if (loaded.ok && untried.length > 0 && input.secondsLeft() > ENOUGH_SECONDS / 2) {
-    const { called: names } = await tools.runUsageScript(SAMPLE_REASON, sampleScript(untried));
+    const { called: names } = await tools.runUsageScript(FIXED_REASONS.samples, sampleScript(untried));
     for (const name of names) sampled.add(name);
   }
   return { tested, coverage: loaded.ok ? coverageOf(loaded.functions, called, sampled) : null, guided };

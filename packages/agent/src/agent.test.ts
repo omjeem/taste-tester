@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Llm, LlmError, type Question } from '@taste/llm';
-import type { Step } from '@taste/shared';
+import { FIXED_REASONS, type Step } from '@taste/shared';
 import { checkCode, withoutFences, wrapCode } from './check-code.ts';
 import { explain, isHonest, judges } from './explain.ts';
-import { SAMPLE_REASON } from './explore.ts';
 import { type Explored, explore, MAX_STEPS, replay, type Subject, type UsageTools } from './index.ts';
 import { asData } from './prompt.ts';
 import { sampleScript } from './samples.ts';
@@ -315,7 +314,7 @@ test('an older version is used with the scripts of the newer one, without a mode
     step('run_usage_script', 'Try a.', 'pkg.a(1); pkg.onlyInTheNewOne(2)'),
     step('run_cli', 'Try the command.'),
     step('finish', 'Done.'),
-    step('run_usage_script', SAMPLE_REASON, sampleScript(['b'])),
+    step('run_usage_script', FIXED_REASONS.samples, sampleScript(['b'])),
   ];
   const old = tools(['a', 'b', 'gone']);
   const same = await replay({ steps, tools: old.usage, secondsLeft: () => 250 });

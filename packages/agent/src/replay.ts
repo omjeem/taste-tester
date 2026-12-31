@@ -1,5 +1,5 @@
-import type { Step } from '@taste/shared';
-import { coverageOf, LOAD_REASON, SAMPLE_REASON } from './explore.ts';
+import { FIXED_REASONS, type Step } from '@taste/shared';
+import { coverageOf } from './explore.ts';
 import type { Explored, UsageTools } from './types.ts';
 
 /** Below this there is no time for another script and for saving the result. */
@@ -16,7 +16,7 @@ export async function replay(input: {
   secondsLeft: () => number;
 }): Promise<Explored> {
   const { steps, tools, secondsLeft } = input;
-  const loaded = await tools.runImport(LOAD_REASON);
+  const loaded = await tools.runImport(FIXED_REASONS.load);
   let tested = loaded.ok;
   const called = new Set<string>();
   const sampled = new Set<string>();
@@ -24,7 +24,7 @@ export async function replay(input: {
     if (secondsLeft() < ENOUGH_SECONDS) break;
     if (tool === 'run_cli') tested = (await tools.runCli(reason)).ok || tested;
     if (tool === 'run_usage_script' && script && loaded.ok) {
-      const names = reason === SAMPLE_REASON ? sampled : called;
+      const names = reason === FIXED_REASONS.samples ? sampled : called;
       for (const name of (await tools.runUsageScript(reason, script)).called) names.add(name);
     }
   }

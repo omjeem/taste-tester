@@ -1,6 +1,6 @@
 # TasteTester
 
-A food taster for npm packages: it tries them on a throwaway computer before they touch yours.
+A food taster for npm packages: an agent tries them on a throwaway computer before they touch yours.
 
 **Try it at [taste-main-caqfb.sprites.app](https://taste-main-caqfb.sprites.app)**. You need no account. Or use it
 from your terminal:
@@ -13,26 +13,51 @@ taste add dotenv                                               # instead of: npm
 Kings had someone try their food first, in case it was poisoned. Developers don't: we type `npm install`, and a
 stranger's code can open our files and saved passwords.
 
-With TasteTester, a throwaway computer tries the package first: a [Sprite](https://fly.io/sprites) at
-[Fly.io](https://fly.io) that holds only fake secrets. TasteTester installs and uses the package there, records what it
-does and tells you in a few tags, such as "Opens AWS logins" or "Contacts example.com on install". If there is nothing to
-know, the command installs that exact version on your computer. If there is, it shows you the tags and asks first.
+With TasteTester, an agent tries the package first. It reads the README, writes scripts and uses the package like you
+would. It does that on a [Sprite](https://fly.io/sprites), a throwaway computer at [Fly.io](https://fly.io) that holds
+only fake secrets. What the package does there is recorded and shown in a few tags, such as "Opens AWS logins" or
+"Contacts example.com on install". If there is nothing to know, the command installs that exact version on your computer.
+If there is, it shows you the tags and asks first.
 
 ## The problem
 
 Installing a package runs other people's code with your permissions. npm can ask whether you trust an install script,
 but it does not show you what the script does. And it does not look at all at what happens later, when your program
-loads the package and calls it. That is where a careful attacker would hide.
+loads the package and calls it. That is where a careful attacker would hide. To see that part, somebody has to use the
+package. That is the job of the agent.
 
 ## How a test works
 
 1. **Reset.** The test machine goes back to the same clean checkpoint, and the app proves that it did.
 2. **Install.** npm installs the exact version with install scripts switched on. Only the npm registry can be reached.
-3. **Use.** The network is cut off completely. A language model reads the README and writes short scripts that call the
-   package's functions. Functions it did not reach are called with simple sample values.
+3. **Use.** The network is cut off completely, and the agent uses the package. Functions that it did not reach are called
+   with simple sample values.
 4. **Label.** Fixed rules turn the recording into tags. Every tag links to what was recorded.
-5. **Explain.** The language model describes it in plain words. It never decides the result, and it never says whether
-   something is normal for a package: it would believe a thief with a familiar name.
+5. **Explain.** The agent describes it in plain words. It never decides the result, and it never says whether something is
+   normal for a package: it would believe a thief with a familiar name.
+
+## What the agent does
+
+Every package is used in a different way, so there is no fixed script that could test them all. The agent works it out
+for each one. Gemini is its language model. It goes round until it has seen enough, at most four times:
+
+1. **Read.** It gets the README, the functions that were not tried yet, and what happened in the steps before.
+2. **Choose.** It tries more functions, runs the command that the package adds, or stops. It always says why.
+3. **Write.** It writes a short script with realistic values. The script runs on the test Sprite, never next to the agent.
+4. **Look.** It sees what the script printed, which functions were called and what was recorded. Then it chooses again.
+
+This is a real run with `esbuild`, which has 11 functions. The words are the agent's own:
+
+> 1. "Test the core build and transform functions to verify basic bundling and minification capabilities."
+> 2. "Test the synchronous API methods including buildSync, transformSync, and analyzeMetafileSync to verify their
+>    functionality."
+> 3. "Test the remaining functions analyzeMetafile, context, and formatMessagesSync to complete coverage."
+
+Then it stopped by itself, with all 11 functions called. Every report shows the reasons and the scripts of the agent.
+
+It gets no more freedom than that. It has no shell, no network and no keys. Each script is checked before it runs, so that
+the package is not blamed for something that the agent did. And when Gemini does not answer, the test goes on without it:
+the functions are then called with sample values.
 
 ## What Fly.io does here
 
@@ -44,8 +69,8 @@ what makes a clean machine for every single test practical.
 | A place for unknown code    | Each test has a full virtual machine to itself, so there is no shared kernel to reach the app or other tests through |
 | A clean start               | Fly.io keeps a checkpoint of the untouched machine. Restoring it takes about two seconds                             |
 | A network that stays locked | The network policy is enforced outside the machine, where a package cannot switch it off                             |
-| A language model            | The app calls Gemini through [a connector](#the-gemini-connector), so the key for it is never on the machine         |
-| A home for the app          | The website, the queue and the database are on a Sprite of their own                                                 |
+| A mind for the agent        | The agent calls Gemini through [a connector](#the-gemini-connector), so the key for it is never on the machine       |
+| A home for the app          | The website, the agent, the queue and the database are on a Sprite of their own                                      |
 | Low cost                    | A Sprite sleeps when nothing happens, so waiting for the next test costs almost nothing                              |
 
 TasteTester is an independent project. It is not made or endorsed by Fly.io.
@@ -99,15 +124,45 @@ usually new and hardly used. What counts as private or normal, and the words for
 ## Architecture
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 20, "rankSpacing": 24, "padding": 6}}}%%
 flowchart LR
-  cli[taste command] --> main
-  web[Web browser] --> main
-  main["Main Sprite<br/>Fastify API, web app, queue,<br/>agent, rules, SQLite"] -->|connector| gemini[Gemini]
-  main -->|Sprites API| test["Test Sprite<br/>reset for every test"]
+  you["<b>You</b><br/>website or<br/>taste command"]
+
+  subgraph fly["Fly.io"]
+    subgraph main["Main Sprite: runs the app"]
+      direction TB
+      api["<b>Website and API</b><br/>React, Fastify"]
+      queue[("<b>Queue and results</b><br/>SQLite")]
+      agent(["<b>3. Agent</b><br/>reads the README, then<br/>goes round: chooses,<br/>writes a script, looks"])
+      rules["<b>4. Fixed rules</b><br/>decide the result"]
+      api --> queue --> agent --> rules
+    end
+    subgraph test["Test Sprite: throwaway"]
+      direction TB
+      copy["<b>1. Clean copy</b><br/>put back before<br/>and after a test"]
+      package["<b>2. The package</b><br/>installed and used,<br/>between fake secrets"]
+      recorder["<b>Recorder</b><br/>strace notes files,<br/>servers, programs"]
+      copy --> package --> recorder
+    end
+    connector{{"<b>Connector</b><br/>adds the key"}}
+    lock{{"<b>Network lock</b><br/>npm for the install,<br/>then nothing"}}
+  end
+
+  gemini["<b>Gemini</b><br/>language model"]
+  npm["<b>npm</b><br/>registry"]
+
+  you <--> main
+  main <-->|"scripts,<br/>what<br/>happened"| test
+  main <--> connector <--> gemini
+  test <--> lock <--> npm
+
+  classDef star fill:#4b2447,stroke:#4b2447,color:#ffffff
+  class agent star
 ```
 
-The main Sprite never runs an unknown package or a script that the model wrote. Everything unknown happens on the test
-Sprite. Scans wait in a queue in SQLite, so a restart loses nothing.
+The numbers are the first four steps from [above](#how-a-test-works). The main Sprite never runs an unknown package or
+a script that the model wrote. Everything unknown happens on the test Sprite. Scans wait in a queue in SQLite, so a
+restart loses nothing.
 
 | Folder             | Job                                                                  |
 | ------------------ | -------------------------------------------------------------------- |
@@ -116,7 +171,7 @@ Sprite. Scans wait in a queue in SQLite, so a restart loses nothing.
 | `apps/cli`         | The `taste` command                                                  |
 | `packages/sandbox` | The only code that talks to the Sprites API                          |
 | `packages/llm`     | The only code that talks to Gemini                                   |
-| `packages/agent`   | Chooses how to use a package, and explains what was recorded         |
+| `packages/agent`   | The agent: chooses what to try, writes the scripts, explains         |
 | `packages/trace`   | Turns recordings into files, hosts, programs and variables           |
 | `packages/rules`   | Turns those into tags and a result. Plain functions, no side effects |
 | `packages/db`      | SQLite schema and queries                                            |
